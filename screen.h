@@ -59,6 +59,7 @@ typedef struct {
     float toast_a;
     int brightness;
     int through;            /* the take plays through the effects */
+    int ringing;            /* the take has ended, its echoes are still sounding */
     const char *through_name;   /* which: your rack, or a patch */
 } CatchUi;
 

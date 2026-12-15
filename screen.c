@@ -886,6 +886,7 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
             dr_text(dx + 10, dy + 10, t, 1, OLED, 0.9f);
             if (c->playing) dr_text_r(dx + dw - 10, dy + 10, "PLAYING", 1, WARM, 1.f);
             else if (c->saving) dr_text_r(dx + dw - 10, dy + 10, "SAVING...", 1, AMBER, 1.f);
+            else if (c->ringing) dr_text_r(dx + dw - 10, dy + 10, "RINGING", 1, WARM, 0.8f);
             else if (c->saved) dr_text_r(dx + dw - 10, dy + 10, "SAVED", 1, GREEN, 1.f);
             else dr_text_r(dx + dw - 10, dy + 10, "NOT SAVED", 1, GREY, 0.7f);
         }

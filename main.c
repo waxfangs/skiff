@@ -25,7 +25,7 @@
 #include "mictest.h"
 #include "catch.h"
 
-#define VERSION "3.10.0"
+#define VERSION "3.10.1"
 
 enum { B_UP, B_DOWN, B_LEFT, B_RIGHT, B_A, B_B, B_X, B_Y,
        B_L1, B_R1, B_L2, B_R2, B_START, B_SELECT, B_MENU, B_COUNT };
@@ -550,29 +550,53 @@ static void start_repeat(int b, double now);
 /* Hearing a take through effects. The rack as you left it is kept aside while
  * you try patches, and put back when you leave CATCH; nothing here touches the
  * saved state. */
-static void aud_play(void)
+static int aud_something_on(const SlotSpec s[NSLOTS])
 {
-    SlotSpec now_on[NSLOTS];
-    engine_get(now_on);
-    engine_load(now_on);               /* every play starts the effects fresh: no old tails */
-    catch_play_start();
+    for (int i = 0; i < NSLOTS; i++) if (s[i].def && s[i].on) return 1;
+    return 0;
 }
 
-static void aud_on(void)
+/* your rack, whether or not a patch is standing in for it right now */
+static void aud_rack(SlotSpec out[NSLOTS])
 {
+    if (aud_patch >= 0) memcpy(out, aud_keep, sizeof(aud_keep));
+    else engine_get(out);
+}
+
+/* fade whatever is sounding, then stop the take: cutting it dead would click.
+ * Through the effects, the output stays faded until engine_load or engine_duck(0). */
+static void aud_quiet(void)
+{
+    if (catch_through()) engine_duck(1);
+    else if (catch_playing()) catch_fade_out();
+    else return;
+    SDL_Delay(40);
     catch_stop_play();
+}
+
+/* play the take through a patch (or -1: your rack). The effects always start
+ * fresh: no old tails. */
+static void aud_play(int patch)
+{
+    SlotSpec spec[NSLOTS];
+    aud_rack(spec);
+    if (aud_patch < 0) memcpy(aud_keep, spec, sizeof(aud_keep));
+    if (patch >= 0) memcpy(spec, patch_get(patch)->slot, sizeof(spec));
+    aud_quiet();
     engine_set_trim(0);                /* the rack's input trim is for the synth, not the take */
     engine_set_mute(0);
-    catch_set_through(1);
+    engine_load(spec);
+    engine_set_patch_level(patch >= 0 ? patch_get(patch)->level_db : patch_level);
+    aud_patch = patch;
     aud_used = 1;
+    catch_set_through(1);              /* after loading, so nothing left in the old effects gets out */
+    catch_play_start();
 }
 
 static void aud_off(void)
 {
     if (!catch_through()) return;
-    engine_duck(1);                    /* fade, so cutting a ringing tail doesn't click */
-    SDL_Delay(40);
-    catch_stop_play();
+    aud_quiet();
     catch_set_through(0);
     engine_duck(0);
 }
@@ -581,37 +605,73 @@ static void aud_off(void)
 static void aud_restore(void)
 {
     aud_off();
-    if (aud_patch >= 0) {
-        engine_load(aud_keep);
+    if (aud_used) {
+        SlotSpec mine[NSLOTS];          /* your rack, without the take's leftover tails */
+        aud_rack(mine);
+        engine_load(mine);
         engine_set_patch_level(patch_level);
         aud_patch = -1;
-    } else if (aud_used) {
-        SlotSpec mine[NSLOTS];          /* your rack, without the take's leftover tails */
-        engine_get(mine);
-        engine_load(mine);
     }
     aud_used = 0;
     engine_set_trim(trim_db);
     engine_set_mute(aud_muted);
 }
 
+/* L2 / R2: the patches in a ring, with your rack as a stop of its own right
+ * after the patch it came from. If the rack is still exactly that patch, the
+ * two would sound the same, so the patch is skipped. */
 static void aud_step(int dir)
 {
-    int from = aud_patch >= 0 ? aud_patch : cur_patch;
-    for (int k = 1; k <= NPATCHES; k++) {
-        int i = (from + dir * k + NPATCHES * 2) % NPATCHES;
+    SlotSpec mine[NSLOTS];
+    aud_rack(mine);
+    int rack_at = cur_patch + 1, ring = NPATCHES + 1;   /* ring places: 0..cur_patch, the rack, then the rest */
+    int at = aud_patch < 0 ? rack_at : aud_patch < rack_at ? aud_patch : aud_patch + 1;
+    for (int k = 1; k < ring; k++) {
+        int to = (at + dir * k + ring) % ring;
+        if (to == rack_at) {
+            aud_play(-1);
+            say(aud_something_on(mine) ? "YOUR RACK" : "YOUR RACK - NOTHING IS ON");
+            return;
+        }
+        int i = to < rack_at ? to : to - 1;
         const Patch *p = patch_get(i);
-        if (!p->used) continue;
-        if (aud_patch < 0) engine_get(aud_keep);
-        if (!catch_through()) aud_on();
-        catch_stop_play();
-        engine_load(p->slot);
-        engine_set_patch_level(p->level_db);
-        aud_patch = i;
+        if (!p->used || (i == cur_patch && patch_same(p, mine))) continue;
+        aud_play(i);
         say("%02d %s", i + 1, p->name);
-        catch_play_start();
         return;
     }
+}
+
+/* Y: hear it through the effects. With nothing on in your rack it would sound
+ * dry, so the next patch that does something is used instead. */
+static void aud_start(void)
+{
+    SlotSpec mine[NSLOTS];
+    aud_rack(mine);
+    if (aud_patch < 0 && !aud_something_on(mine)) {
+        for (int k = 1; k <= NPATCHES; k++) {
+            int i = (cur_patch + k) % NPATCHES;
+            const Patch *p = patch_get(i);
+            if (!p->used || !aud_something_on(p->slot)) continue;
+            aud_play(i);
+            say("RACK HAS NOTHING ON: TRYING %02d %s", i + 1, p->name);
+            return;
+        }
+        say("YOUR RACK - NOTHING IS ON");
+    }
+    aud_play(aud_patch);
+}
+
+/* the take has ended but its echoes haven't: asked once per frame, for the screen */
+static int aud_ringing(double now)
+{
+    static double heard = -10;
+    if (!catch_through()) { heard = -10; return 0; }
+    float l[1024], r[1024], pk = 0;
+    engine_scope(l, r, 1024);
+    for (int i = 0; i < 1024; i++) pk = fmaxf(pk, fmaxf(fabsf(l[i]), fabsf(r[i])));
+    if (pk > 0.0003f) heard = now;     /* -70 dB */
+    return !catch_playing() && now - heard < 0.8;   /* held a little, to bridge the gaps between echoes */
 }
 
 static void enter_catch(void)
@@ -639,7 +699,7 @@ static void catch_press(int b, double now)
         if (st == CATCH_READY) catch_record();
         else if (st == CATCH_REC) catch_stop();
         else if (st == CATCH_TAKE) {
-            if (catch_through() && !catch_playing()) aud_play();
+            if (catch_through() && !catch_playing()) aud_play(aud_patch);
             else catch_play_toggle();
         }
         break;
@@ -674,7 +734,7 @@ static void catch_press(int b, double now)
     case B_Y:                          /* DRY / through the rack */
         if (st != CATCH_TAKE) break;
         if (catch_through()) aud_off();
-        else { aud_on(); aud_play(); }
+        else aud_start();
         break;
     case B_L2: case B_R2:              /* try the take through the other patches */
         if (st == CATCH_TAKE) aud_step(b == B_L2 ? -1 : 1);
@@ -1549,6 +1609,7 @@ int main(int argc, char **argv)
             c.note = catch_mic_note();
             c.saved = catch_take_saved();
             c.through = catch_through();
+            c.ringing = aud_ringing(now);
             char through_name[48] = "YOUR RACK";
             if (aud_patch >= 0) snprintf(through_name, sizeof(through_name), "%02d %s", aud_patch + 1, patch_get(aud_patch)->name);
             c.through_name = through_name;

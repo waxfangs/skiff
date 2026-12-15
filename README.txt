@@ -358,7 +358,10 @@ and open the CATCH folder in Files.
 
 EFFECTS ON A TAKE
 Y plays the take through your rack; L2 / R2 try it through other patches.
-Each play starts the effects fresh. Your own rack is put back when you leave
+Your rack is one of the stops, right after the patch it came from, so R2 then
+L2 brings you back to it. If your rack has nothing switched on, Y goes to the
+next patch instead. PLAYING changes to RINGING when the take has ended but
+its echoes haven't. Each play starts the effects fresh. Your own rack is put back when you leave
 CATCH. To keep working on a patch you liked, note its number and load it in
 the rack. Saving the effected sound comes next; for now Start saves the dry
 take (press Y for DRY first).

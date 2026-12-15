@@ -489,6 +489,13 @@ void catch_play_toggle(void)
     audio_unlock();
 }
 
+void catch_fade_out(void)
+{
+    audio_lock();
+    if (playing && !fading_out) { fading_out = 1; fade_left = FADE - fade_left; }   /* from wherever a fade-in had got to */
+    audio_unlock();
+}
+
 void catch_play_start(void)
 {
     if (state != CATCH_TAKE || take_n <= 0) return;

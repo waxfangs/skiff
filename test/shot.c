@@ -150,6 +150,10 @@ int main(void)
         c.through = 1; c.saved = 0; c.playing = 1; c.through_name = "07 LONG NAMED PATCH XY";
         screen_catch(fb, &c);
         save("catch_fx", fb);
+        c.playing = 0; c.ringing = 1;
+        c.toast = "RACK HAS NOTHING ON: TRYING 07 LONG NAMED PATCH XY"; c.toast_a = 1;
+        screen_catch(fb, &c);
+        save("catch_ringing", fb);
     }
     free(fb);
     return 0;
