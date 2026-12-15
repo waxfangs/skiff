@@ -52,105 +52,8 @@ static volatile int playing;
 static volatile double play_at;        /* frames into the take */
 static int fade_left, fading_out;
 
-/* The level, on the Brick's own codec (sunxi): first the mic's preamp
- * (MIC1/MIC2 gain, 0..31), then past that the digital boost (ADC volume,
- * raised in steps above where the system had it). -1: no control here.
- * The adapter has no level here: it is set on the mic. */
-#define BOOST_STEP 8
-static int gain = -1, pre_max = 31, gain_max = 31;
-static int pre_before = -1, adc_before = -1, adc_max = 255;
-static int input_adapter;               /* 0: the Brick's own mic, 1: the adapter's mic jack */
-static int want_adapter;                /* what was chosen (kept in catch.txt) */
-static char adapter_name[96];
-#define SETTINGS_FILE "catch.txt"
-
-/* a control's first value ("Mono: 18" or "Front Left: 160"), and its top */
-static int read_control(const char *name, int *top)
-{
-    char cmd[128];
-    snprintf(cmd, sizeof(cmd), "amixer sget '%s' 2>/dev/null", name);
-    FILE *p = popen(cmd, "r");
-    if (!p) return -1;
-    char line[200];
-    int v = -1;
-    while (fgets(line, sizeof(line), p)) {
-        int a, b, x;
-        char *q;
-        if (sscanf(line, " Limits: %d - %d", &a, &b) == 2 && b > 0 && top) *top = b;
-        if (v < 0 && (q = strstr(line, "Mono:")) && sscanf(q, "Mono: %d", &x) == 1) v = x;
-        if (v < 0 && (q = strstr(line, "Front Left:")) && sscanf(q, "Front Left: %d", &x) == 1) v = x;
-    }
-    pclose(p);
-    return v;
-}
-
-static void set_control(const char *name, int v)
-{
-    char cmd[160];
-    snprintf(cmd, sizeof(cmd), "amixer -q sset '%s' %d 2>/dev/null", name, v);
-    if (system(cmd) != 0) nlog("catch: setting %s failed", name);
-}
-
-static void apply_gain(void)
-{
-    if (gain < 0) return;
-    int pre = gain < pre_max ? gain : pre_max;
-    set_control("MIC1 gain volume", pre);
-    set_control("MIC2 gain volume", pre);
-    if (adc_before >= 0) {
-        int adc = adc_before + (gain > pre_max ? (gain - pre_max) * BOOST_STEP : 0);
-        if (adc > adc_max) adc = adc_max;
-        set_control("ADC volume", adc);
-    }
-}
-
-static void restore_gain(void)   /* the system's own settings, back */
-{
-    if (pre_before >= 0) { set_control("MIC1 gain volume", pre_before); set_control("MIC2 gain volume", pre_before); }
-    if (adc_before >= 0) set_control("ADC volume", adc_before);
-}
-
-static int saved_gain = -1;
-static void load_settings(void)
-{
-    FILE *f = fopen(SETTINGS_FILE, "r");
-    if (!f) return;
-    char line[64];
-    int v;
-    while (fgets(line, sizeof(line), f)) {
-        if (sscanf(line, "gain %d", &v) == 1) saved_gain = v;
-        if (sscanf(line, "input %d", &v) == 1) want_adapter = v != 0;
-    }
-    fclose(f);
-}
-
-static void save_settings(void)
-{
-    FILE *f = fopen(SETTINGS_FILE ".tmp", "w");
-    if (!f) return;
-    fprintf(f, "gain %d\ninput %d\n", gain >= 0 ? gain : saved_gain, want_adapter);
-    if (fclose(f) == 0) rename(SETTINGS_FILE ".tmp", SETTINGS_FILE);
-}
-
-int catch_gain(int *max, int *boost_from)
-{
-    if (max) *max = gain_max;
-    if (boost_from) *boost_from = pre_max;
-    return input_adapter ? -1 : gain;
-}
-
-void catch_gain_step(int dir)
-{
-    if (gain < 0 || input_adapter) return;
-    int g = gain + dir;
-    if (g < 0) g = 0;
-    if (g > gain_max) g = gain_max;
-    if (g == gain) return;
-    gain = g;
-    saved_gain = g;
-    apply_gain();
-    save_settings();
-}
+/* CATCH records from the USB adapter's mic jack only. Its level is set on the mic. */
+static double next_look;               /* when to check the adapter is (still) there */
 
 /* ---------- the mic ---------- */
 
@@ -194,16 +97,8 @@ static int has_ci(const char *hay, const char *needle)
     return 0;
 }
 
-/* The ways the MIC TEST tries, best first. The one that works is remembered. */
-static const struct { const char *dev; int s16, ch, samples; } WAYS[] = {
-    { NULL, 0, 2, 512 }, { "default", 1, 2, 1024 }, { "default", 1, 1, 1024 },
-    { "plughw:0,0", 1, 2, 1024 }, { "hw:0,0", 1, 2, 1024 }, { "hw:0,0", 1, 1, 1024 },
-    { "default", 1, 2, 2048 }, { "hw:0,0", 1, 2, 2048 },
-};
-#define NWAYS ((int)(sizeof(WAYS) / sizeof(WAYS[0])))
-static int good_way = -1;
-
-/* the adapter's input, if one is plugged in (SDL's name for it) */
+/* the adapter's input, if one is plugged in: SDL's name for it, or else the
+ * first USB sound card that can record (its id, to open it directly) */
 static const char *find_adapter(void)
 {
     int ni = SDL_GetNumAudioDevices(1);
@@ -214,8 +109,30 @@ static const char *find_adapter(void)
     return NULL;
 }
 
-int catch_adapter_present(void) { return find_adapter() != NULL; }
-int catch_input_adapter(void) { return input_adapter; }
+static int usb_card(char *alsa, int size)
+{
+    FILE *f = fopen("/proc/asound/cards", "r");
+    if (!f) return 0;
+    char line[256];
+    int found = 0;
+    while (!found && fgets(line, sizeof(line), f)) {
+        int num;
+        char id[32], drv[32], path[64];
+        if (sscanf(line, " %d [%31[^] ] %*[^:]: %31s", &num, id, drv) != 3 || !has_ci(drv, "usb")) continue;
+        snprintf(path, sizeof(path), "/proc/asound/card%d/pcm0c", num);
+        if (access(path, F_OK) != 0) continue;
+        snprintf(alsa, (size_t)size, "plughw:CARD=%s,DEV=0", id);
+        found = 1;
+    }
+    fclose(f);
+    return found;
+}
+
+static int adapter_present(void)
+{
+    char alsa[64];
+    return find_adapter() != NULL || usb_card(alsa, sizeof(alsa));
+}
 
 static SDL_AudioDeviceID try_open(const char *name, const char *alsa, int s16, int ch, int samples)
 {
@@ -233,51 +150,22 @@ static SDL_AudioDeviceID try_open(const char *name, const char *alsa, int s16, i
     return id;
 }
 
-static int open_adapter(void)
-{
-    const char *nm = find_adapter();
-    if (!nm) return 0;
-    snprintf(adapter_name, sizeof(adapter_name), "%s", nm);
-    mic = try_open(nm, NULL, 0, 2, 512);
-    if (!mic) mic = try_open(nm, NULL, 1, 2, 1024);
-    if (!mic) mic = try_open(nm, NULL, 1, 1, 1024);
-    if (!mic) { snprintf(err, sizeof(err), "%s", SDL_GetError()); nlog("catch: adapter refused: %s", err); return 0; }
-    nlog("catch: adapter mic open (%s, %s, %d ch)", nm, in_s16 ? "16-bit" : "float", in_ch);
-    SDL_PauseAudioDevice(mic, 0);
-    return 1;
-}
-
-static int open_builtin(void)
-{
-    const char *builtin = NULL;
-    int ni = SDL_GetNumAudioDevices(1);
-    for (int i = 0; i < ni && !builtin; i++) {
-        const char *d = SDL_GetAudioDeviceName(i, 1);
-        if (d && !has_ci(d, "usb")) builtin = d;
-    }
-    err[0] = 0;
-    for (int t = 0; t < NWAYS; t++) {
-        int k = good_way >= 0 ? (t == 0 ? good_way : t - (t <= good_way)) : t;   /* the one that worked last, first */
-        mic = try_open(WAYS[k].dev ? NULL : builtin, WAYS[k].dev, WAYS[k].s16, WAYS[k].ch, WAYS[k].samples);
-        if (mic) {
-            good_way = k;
-            nlog("catch: mic open, way %d (%s, %s, %d ch, %d frames)", k + 1, WAYS[k].dev ? WAYS[k].dev : builtin ? builtin : "default",
-                 in_s16 ? "16-bit" : "float", in_ch, WAYS[k].samples);
-            SDL_PauseAudioDevice(mic, 0);
-            return 1;
-        }
-        if (!err[0]) snprintf(err, sizeof(err), "%s", SDL_GetError());
-        nlog("catch: way %d refused: %s", k + 1, SDL_GetError());
-    }
-    return 0;
-}
-
-/* the chosen input; the adapter falls back to the Brick's mic if it's missing */
 static int open_mic(void)
 {
-    input_adapter = 0;
-    if (want_adapter && open_adapter()) { input_adapter = 1; return 1; }
-    return open_builtin();
+    char alsa[64];
+    const char *nm = find_adapter(), *dev = NULL;
+    if (!nm) {
+        if (!usb_card(alsa, sizeof(alsa))) { snprintf(err, sizeof(err), "NO ADAPTER FOUND"); return 0; }
+        dev = alsa;
+    }
+    mic = try_open(nm, dev, 0, 2, 512);
+    if (!mic) mic = try_open(nm, dev, 1, 2, 1024);
+    if (!mic) mic = try_open(nm, dev, 1, 1, 1024);
+    if (!mic) { snprintf(err, sizeof(err), "%s", SDL_GetError()); nlog("catch: adapter refused: %s", err); return 0; }
+    err[0] = 0;
+    nlog("catch: adapter mic open (%s, %s, %d ch)", nm ? nm : dev, in_s16 ? "16-bit" : "float", in_ch);
+    SDL_PauseAudioDevice(mic, 0);
+    return 1;
 }
 
 static void close_mic(void)
@@ -287,6 +175,8 @@ static void close_mic(void)
     mic = 0;
     level = 0;
 }
+
+int catch_has_mic(void) { return mic != 0; }
 
 /* ---------- open / close ---------- */
 
@@ -298,21 +188,13 @@ void catch_open(float r)
     if (!raw) raw = malloc((size_t)max_frames * 2 * sizeof(float));
     if (!take) take = malloc((size_t)max_frames * sizeof(float));
     if (!raw || !take) { state = CATCH_NOMIC; snprintf(err, sizeof(err), "NOT ENOUGH MEMORY"); return; }
-    load_settings();
     audio_hold_input(1);               /* SKIFF's live input lets go: it may be this same mic */
     storing = 0;
     level = 0;
-    /* the level controls, as the system has them now */
-    pre_before = read_control("MIC1 gain volume", &pre_max);
-    adc_before = pre_before >= 0 ? read_control("ADC volume", &adc_max) : -1;
-    if (pre_before >= 0) {
-        gain_max = pre_max + (adc_before >= 0 ? (adc_max - adc_before) / BOOST_STEP : 0);
-        gain = saved_gain >= 0 && saved_gain <= gain_max ? saved_gain : pre_before;
-        apply_gain();
-        nlog("catch: level %d of %d (preamp %d, boost from ADC %d of %d)", gain, gain_max, pre_before, adc_before, adc_max);
-    } else { gain = -1; nlog("catch: no mic level control here"); }
-    if (!open_mic()) { state = CATCH_NOMIC; nlog("catch: no mic: %s", err); }
+    /* a take from before stays playable and savable without the adapter */
+    if (!open_mic()) { nlog("catch: no mic: %s", err); state = take_n > 0 ? CATCH_TAKE : CATCH_NOMIC; }
     else if (state == CATCH_NOMIC) state = take_n > 0 ? CATCH_TAKE : CATCH_READY;
+    next_look = 0;
     is_open = 1;
 }
 
@@ -326,24 +208,7 @@ void catch_close(void)
     is_open = 0;
     audio_unlock();
     close_mic();
-    restore_gain();
     audio_hold_input(0);
-}
-
-/* Y: the Brick's own mic or the adapter's mic jack */
-int catch_switch_input(void)
-{
-    if (!is_open || state == CATCH_REC) return 0;
-    if (!input_adapter && !find_adapter()) return -1;   /* nothing to switch to */
-    audio_lock();
-    playing = 0;
-    audio_unlock();
-    close_mic();
-    want_adapter = !input_adapter;
-    save_settings();
-    if (!open_mic()) state = CATCH_NOMIC;
-    else if (state == CATCH_NOMIC) state = take_n > 0 ? CATCH_TAKE : CATCH_READY;
-    return 1;
 }
 
 int catch_active(void) { return is_open; }
@@ -377,7 +242,7 @@ void catch_record(void)
     state = CATCH_REC;
 }
 
-/* Keep the take: one channel. The Brick Pro's mic is on the left only, so a side
+/* Keep the take: one channel. Some mics are on one side only, so a side
  * that's far quieter than the other is left out; otherwise the two are mixed.
  * The tiny offset some mics have is taken off so the take sits on zero. */
 static void keep_take(void)
@@ -408,7 +273,7 @@ static void keep_take(void)
     take_n = n;
     trim_a = 0; trim_b = n; trim_sel = 0;   /* a new take starts untrimmed */
     take_id++;                         /* a new take: not on the card yet */
-    nlog("catch: take %.1f s, %s, %s", n / (double)rate, input_adapter ? "adapter" : "brick mic", note);
+    nlog("catch: take %.1f s, %s", n / (double)rate, note);
 }
 
 void catch_stop(void)
@@ -429,8 +294,16 @@ void catch_stop(void)
 
 void catch_poll(double now)
 {
-    (void)now;
     if (state == CATCH_REC && raw_n >= max_frames) { filled_note = 1; catch_stop(); }
+    if (!is_open || !take || now < next_look) return;
+    next_look = now + 1.0;             /* the adapter can come and go while CATCH is open */
+    if (mic && !adapter_present()) {
+        if (state == CATCH_REC) catch_stop();
+        close_mic();
+        nlog("catch: adapter unplugged");
+        if (take_n <= 0) { state = CATCH_NOMIC; snprintf(err, sizeof(err), "NO ADAPTER FOUND"); }
+    } else if (!mic && adapter_present() && open_mic() && state == CATCH_NOMIC)
+        state = CATCH_READY;
 }
 
 /* ---------- saving ---------- */

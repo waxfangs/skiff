@@ -477,7 +477,7 @@ static void skiff_row(const UiState *u)
     float mute = u->muted ? 0.f : 1.f;
     Jacks nodes[NSLOTS + 2];
     int nn = 0;
-    float trim_k = (u->trim_db + 24.f) / 60.f, lvl_k = (u->level_db + 30.f) / 36.f;
+    float trim_k = (u->trim_db + 24.f) / 60.f, vol_k = u->vol < 0 ? 1.f : u->vol;
     nodes[nn++] = util_module(X0, MOD_Y, IN_W, MOD_H, "IN", "TRIM", trim_k, show_in, clip_in_t);
     int lifted = u->mode == M_MOVE ? u->sel_slot : -1;
     for (int i = 0; i < NSLOTS; i++) {
@@ -494,7 +494,7 @@ static void skiff_row(const UiState *u)
     if (focus && lifted < 0)
         for (int i = 0; i < NSLOTS; i++)
             if (i != u->sel_slot) dr_blend(slot_x(i), MOD_Y, SLOT_W, MOD_H, col(0, 0, 0), 0.16f);
-    nodes[nn++] = util_module(X0 + IN_W + NSLOTS * SLOT_W, MOD_Y, IN_W, MOD_H, u->line_out ? "LINE" : "OUT", "LEVEL", lvl_k, show_out, clip_out_t);
+    nodes[nn++] = util_module(X0 + IN_W + NSLOTS * SLOT_W, MOD_Y, IN_W, MOD_H, "OUT", "VOL", vol_k, show_out, clip_out_t);
     {   /* every panel is screwed to the rails, top and bottom */
         for (int i = -1; i <= NSLOTS; i++) {
             int x = i < 0 ? X0 : i == NSLOTS ? X0 + IN_W + NSLOTS * SLOT_W : slot_x(i), w = (i < 0 || i == NSLOTS) ? IN_W : SLOT_W;
@@ -578,21 +578,14 @@ static void header(const UiState *u)
     char in_s[16], tr[12], lv[12], cpu[16], out_s[16];
     snprintf(in_s, sizeof(in_s), "%s%s", INPUT_MODE_NAMES[u->input_mode], used);
     snprintf(tr, sizeof(tr), "%+d", (int)lrintf(u->trim_db));
-    snprintf(lv, sizeof(lv), "%+d", (int)lrintf(u->level_db));
-    snprintf(out_s, sizeof(out_s), "%s", u->line_out ? "LINE" : u->a.out_label);
-    const char *third = "CPU";
-    Col third_c = VFD;
-    if (u->line_out) {   /* for setting levels on an iPad or recorder: the output's peak */
-        float pk = hold_out > 1e-4f ? 20.f * log10f(hold_out) : -99.f;
-        third = "PEAK";
-        if (pk > -60.f) snprintf(cpu, sizeof(cpu), "%d", (int)lrintf(pk));
-        else snprintf(cpu, sizeof(cpu), "--");
-        if (pk > -3.f) third_c = AMBER;
-    } else snprintf(cpu, sizeof(cpu), "%d%%", (int)lrintf(u->a.load * 100.f));
+    if (u->vol < 0) snprintf(lv, sizeof(lv), "--");
+    else snprintf(lv, sizeof(lv), "%d", (int)lrintf(u->vol * 100.f));
+    snprintf(out_s, sizeof(out_s), "%s", u->a.out_label);
+    snprintf(cpu, sizeof(cpu), "%d%%", (int)lrintf(u->a.load * 100.f));
     dr_text(260, 5, "IN", 1, GREY, 0.8f);     dr_text(260, 17, in_s, 1, SILK, 0.85f);
     dr_text(310, 5, "TRIM", 1, GREY, 0.8f);   glow_text(310, 17, tr, 1, VFD, 0.9f);
-    dr_text(344, 5, "LEVEL", 1, GREY, 0.8f);  glow_text(344, 17, lv, 1, VFD, 0.9f);
-    dr_text(382, 5, third, 1, GREY, 0.8f);    glow_text(382, 17, cpu, 1, third_c, 0.9f);
+    dr_text(344, 5, "VOL", 1, GREY, 0.8f);    glow_text(344, 17, lv, 1, VFD, 0.9f);
+    dr_text(382, 5, "CPU", 1, GREY, 0.8f);    glow_text(382, 17, cpu, 1, VFD, 0.9f);
     dr_text(420, 5, "OUT", 1, GREY, 0.8f);    dr_text(420, 17, out_s, 1, SILK, 0.85f);
     if (u->battery >= 0) {
         snprintf(buf, sizeof(buf), "%s%d%%", u->charging ? "+" : "", u->battery);
@@ -826,9 +819,9 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
     Col bc = OLED;
     int cap = CATCH_MAX_PEAKS;
     if (c->state == CATCH_NOMIC) {
-        snprintf(big, sizeof(big), "THE MIC WON'T OPEN");
-        snprintf(small, sizeof(small), "%.60s", c->error ? c->error : "");
-        bc = RED;
+        snprintf(big, sizeof(big), "NO MIC YET");
+        snprintf(small, sizeof(small), "PLUG IN THE ADAPTER AND MIC");
+        bc = AMBER;
     } else if (c->state == CATCH_READY) {
         snprintf(big, sizeof(big), "READY");
         snprintf(small, sizeof(small), "A TO RECORD - UP TO %d SECONDS", CATCH_MAX_S);
@@ -903,7 +896,7 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
     }
 
     /* the mic's level and gain */
-    int my = dy + dh + 16, mx = dx, mw = dw - 150;
+    int my = dy + dh + 16, mx = dx, mw = dw;
     dr_text(mx, my - 1, "IN", 1, GREY, 0.9f);
     int bx = mx + 30, bw = mw - 30;
     dr_round(bx, my - 3, bw, 12, 4, col(12, 12, 14), 1.f);
@@ -915,13 +908,7 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
         int lw = (int)(bw * lv);
         dr_round(bx, my - 3, lw < 6 ? 6 : lw, 12, 4, lc, 0.95f);
     }
-    char g[32];
-    Col gc = SILK;
-    if (c->gain < 0) { snprintf(g, sizeof(g), c->adapter ? "LEVEL: ON YOUR MIC" : "LEVEL --"); gc = GREY; }
-    else if (c->gain > c->boost_from) { snprintf(g, sizeof(g), "LEVEL %d + BOOST %d", c->boost_from, c->gain - c->boost_from); gc = AMBER; }
-    else snprintf(g, sizeof(g), "LEVEL %d/%d", c->gain, c->boost_from);
-    dr_text_r(dx + dw, my - 1, g, 1, gc, 0.9f);
-    if (c->level >= 0.99f && c->state != CATCH_NOMIC) dr_text_c(SCR_W / 2, my + 16, "TOO LOUD - TURN THE LEVEL DOWN", 1, RED, 1.f);
+    if (c->level >= 0.99f && c->state != CATCH_NOMIC) dr_text_c(SCR_W / 2, my + 16, "TOO LOUD - MOVE THE MIC BACK", 1, RED, 1.f);
     else if (c->state == CATCH_REC) dr_text_c(SCR_W / 2, my + 16, "NOTHING PLAYS WHILE RECORDING", 1, GREY, 0.8f);
     else if (c->state == CATCH_TAKE)
         dr_text_c(SCR_W / 2, my + 16, c->trim_sel ? G_LEFT G_RIGHT " MOVES THE END MARKER" : G_LEFT G_RIGHT " MOVES THE START MARKER", 1, ORANGE, 0.85f);
@@ -932,16 +919,9 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
     u.t = c->t;
     u.toast = c->toast;
     u.toast_a = c->toast_a;
-    const char *input = c->adapter ? "INPUT: ADAPTER MIC JACK" : "INPUT: THE BRICK'S OWN MIC";
-    const char *desc = c->state == CATCH_REC ? "" : c->state == CATCH_NOMIC ? "SEND SKIFF-LOG.TXT TO CLAUDE" : input;
-    int can_y = c->adapter || c->adapter_present;
-    char keys[96];
-    if (c->state == CATCH_REC) snprintf(keys, sizeof(keys), "A STOP");
-    else if (c->state == CATCH_NOMIC) snprintf(keys, sizeof(keys), "%sR1 BACK TO THE RACK", can_y ? "Y INPUT   " : "");
-    else snprintf(keys, sizeof(keys), "%s%s%s",
-                  c->state == CATCH_TAKE ? "A PLAY   " G_LEFT G_RIGHT " TRIM   " G_UP G_DOWN " START/END   X NEW   START SAVE" : "A RECORD",
-                  c->gain >= 0 && c->state != CATCH_TAKE ? "   " G_UP G_DOWN " LEVEL" : "",
-                  can_y ? "   Y INPUT" : "");
+    const char *desc = c->state == CATCH_REC ? "" : c->mic ? "INPUT: ADAPTER MIC JACK" : "NO ADAPTER: PLUG IT IN TO RECORD";
+    const char *keys = c->state == CATCH_REC ? "A STOP" : c->state == CATCH_NOMIC ? "R1 BACK TO THE RACK" :
+        c->state == CATCH_TAKE ? "A PLAY   " G_LEFT G_RIGHT " TRIM   " G_UP G_DOWN " START/END   X NEW   START SAVE" : "A RECORD";
     footer(&u, desc, keys);
     finish(c->brightness);
 }
@@ -1133,16 +1113,16 @@ static void guide(const UiState *u)
         { "SEL + L1/R1", "PREVIOUS / NEXT PATCH" },
         { "SEL + X", "MEMORY: LOAD, SAVE + NAME, SURPRISE ME" },
         { "SEL + A", "SAVE OVER THIS PATCH (TWICE)" },
-        { "SEL + L2/R2", "OUTPUT LEVEL" },
+        { "VOL BUTTONS", "VOLUME" },
         { "SEL + B", "INPUT: AUTO/STEREO/LEFT/RIGHT/MONO" },
-        { "SEL + Y", "OUTPUT: ADAPTER / LINE OUT / BRICK" },   /* the Pi's names replace this below */
+        { "SEL + Y", "OUTPUT: ADAPTER / BRICK" },   /* the Pi's names replace this below */
         { "SEL + " G_UP " " G_DOWN, "SCREEN BRIGHTNESS (OR MENU)" },
         { "SEL + START", "QUIT" },
     };
     int n = (int)(sizeof(L) / sizeof(L[0]));
     for (int i = 0; i < n; i++) {
         const char *what = L[i][1];
-        if (u->is_pi && !strcmp(L[i][0], "SEL + Y")) what = "OUTPUT: ADAPTER / LINE OUT / HDMI / JACK";
+        if (u->is_pi && !strcmp(L[i][0], "SEL + Y")) what = "OUTPUT: ADAPTER / HDMI / JACK";
         if (u->is_pi && !strcmp(L[i][0], "SEL + START")) what = "POWER OFF (ASKS FIRST)";
         dr_text(x + 16, y + 26 + i * 15, L[i][0], 1, ORANGE, 1.f);
         dr_text(x + 118, y + 26 + i * 15, what, 1, SILK, 0.9f);
@@ -1157,7 +1137,7 @@ static void guide(const UiState *u)
     char buf[96];
     snprintf(buf, sizeof(buf), "INPUT   %.48s", u->a.in_ok ? u->a.in_name : "NOT FOUND");
     dr_text(x + 16, yy + 8, buf, 1, GREY, 1.f);
-    snprintf(buf, sizeof(buf), "OUTPUT  %s  %.40s", u->a.out_ok ? (u->line_out ? "LINE" : u->a.out_label) : "-", u->a.out_ok ? u->a.out_name : "NOT FOUND");
+    snprintf(buf, sizeof(buf), "OUTPUT  %s  %.40s", u->a.out_ok ? u->a.out_label : "-", u->a.out_ok ? u->a.out_name : "NOT FOUND");
     dr_text(x + 16, yy + 22, buf, 1, GREY, 1.f);
     OutChoice o[MAX_OUTS];
     int no = audio_outputs(o, MAX_OUTS);

@@ -98,9 +98,9 @@ Select + L1 / R1    previous / next patch
 Select + X          MEMORY (patches): A load, Y save here (and name it),
                     X surprise me, Select + Y rename, B back
 Select + A          save over the current patch (press twice)
-Select + L2 / R2    output level
+Volume buttons      volume
 Select + B          input: auto / stereo / left / right / mono
-Select + Y          output: ADAPTER / LINE OUT / BRICK
+Select + Y          output: ADAPTER / BRICK
 Select + Up / Down  screen brightness (also the Menu button)
 Select (hold)       show the controls, and what's connected
 Select + Start      quit
@@ -285,28 +285,22 @@ buttons itself, so SKIFF watches the volume instead; skiff-log.txt notes
 which volume it found to follow. Turn it off with volume_popup = 0 in
 controls.cfg.
 With the output on ADAPTER the system can't turn the sound down, so SKIFF
-does it itself with the same buttons (20 steps, remembered). LINE OUT stays
-at a fixed level for recording.
+does it itself with the same buttons (20 steps, shown as VOL at the top).
+It turns the adapter's own volume all the way up, so these buttons are the
+only volume, and it puts the adapter's volume back when you switch to BRICK
+or quit. Every launch starts at half.
 The battery level shows at the top right (+ while charging, amber when low).
 
 OUTPUT
-Select + Y steps through ADAPTER (headphones or a speaker), LINE OUT (the
-same jack, for an iPad or recorder) and BRICK (its own speaker). SKIFF
-remembers the choice. If the adapter is unplugged it falls back to the
-speaker, and goes back to the adapter when it returns.
+Select + Y switches between ADAPTER (headphones, a speaker or a recorder)
+and BRICK (its own speaker). SKIFF remembers the choice. If the adapter is
+unplugged it falls back to the speaker, and goes back to the adapter when it
+returns.
 
 INTO AN IPAD OR A RECORDER
-Choose LINE OUT. It turns the adapter's own volume all the way up, so the
-level is the same every time, and SKIFF's output LEVEL (Select + L2/R2)
-becomes the only level control. The volume you had is put back when you
-switch to ADAPTER or BRICK. Don't use LINE OUT into headphones: it's loud.
-
-Setting the level: play the loudest part of your patch and watch PEAK at the
-top (it shows how close the output is to the top, in dB; 0 is the most).
-Somewhere around -12 to -6 is good. If it turns amber, bring LEVEL down a
-little. Then set the input gain on the iPad or recorder so it peaks a little
-below its own maximum. SKIFF has a soft limiter, so it never clips, but
-leaving a little room sounds best.
+Stay on ADAPTER and turn the volume buttons up until the input meter on the
+iPad or recorder looks right. Unplug headphones first: full is loud. SKIFF
+has a soft limiter, so it never clips.
 
 Cables: the adapter's headphone jack carries a stereo line signal. A
 recorder's 3.5 mm LINE IN takes it directly. An iPad needs a real line or
@@ -327,13 +321,10 @@ L1 and R1 move between them: from the rack, L1 goes to CATCH and R1 to
 VISUAL; the other shoulder brings you back. MENU changes the brightness.
 
 CATCH (in progress)
-CATCH records a sound with a mic and saves it as a sample. Press L1 in the
+CATCH records a sound with a mic in the adapter and saves it as a sample. Press L1 in the
 rack to tab over to it. While CATCH is open the rack goes quiet and the live
 input rests.
   A           record; A again stops (up to 60 seconds)
-  Up / Down   the level (the Brick's own mic only) - if the meter turns
-              red, turn it down
-  Y           input: the adapter's mic jack, or the Brick's own mic
   A           after recording: play the take / stop
   Up / Down   after recording: choose the START or END marker
   Left/Right  slide that marker (hold to go faster)
@@ -342,10 +333,10 @@ input rests.
   R1 or B     back to the rack (the take is kept until you record again)
 Nothing plays while recording, so there's no feedback. A take keeps the
 level it was recorded at (the waveform is zoomed to fill the screen, but the
-sound isn't changed). For good sound, plug a mic with a plain 3.5 mm plug into the
-adapter's pink jack (Y switches to it) and headphones into the other; its
-level is set on the mic. When you leave CATCH, the Brick's own mic settings
-go back to how they were.
+sound isn't changed). Plug a mic with a
+plain 3.5 mm plug into the adapter's pink jack and headphones into the
+other; its level is set on the mic. CATCH uses only this mic, not the
+Brick's built-in one.
 
 TRIMMING
 After a take, two markers sit at its edges: START and END. Up / Down picks

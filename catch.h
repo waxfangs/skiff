@@ -1,10 +1,10 @@
-/* SKIFF - CATCH: record a sound with a mic, play it back and save it as a WAV.
+/* SKIFF - CATCH: record a sound with the adapter's mic, play it back and save it as a WAV.
  * Stage 4 of CATCH (capture, trimming and saving). The effect chain comes next.
  *
  * While CATCH is open it owns the output: SKIFF's rack is faded out, the live
  * input is let go (it may be the same mic) and nothing plays while recording,
- * so there's no feedback. The mic is opened the way the MIC TEST found works on
- * the stock TrimUI system (16-bit, blocks of 1024) when SKIFF's usual way is refused. */
+ * so there's no feedback.
+ */
 #ifndef SKIFF_CATCH_H
 #define SKIFF_CATCH_H
 
@@ -33,16 +33,8 @@ const float *catch_peaks(int *n);      /* the take's (or recording's) waveform *
 const char *catch_mic_error(void);
 const char *catch_mic_note(void);      /* which mic / which side, for the screen */
 
-/* the level: 0..max; above boost_from it's the digital boost. -1: no control (or the adapter) */
-int  catch_gain(int *max, int *boost_from);
-void catch_gain_step(int dir);
-
-/* the input: the Brick's own mic or the adapter's mic jack */
-int  catch_adapter_present(void);
-int  catch_input_adapter(void);
-int  catch_switch_input(void);         /* 1 switched, -1 no adapter, 0 not now (recording) */
-
-/* each take is made louder so its loudest moment is just under full */
+/* 1 if the adapter's mic is open */
+int  catch_has_mic(void);
 
 /* saving: the take goes to a CATCH folder at the top of the SD card as a WAV
  * (mono, 24-bit). It's written in the background so the screen doesn't stall. */

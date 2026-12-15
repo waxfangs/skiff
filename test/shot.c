@@ -52,6 +52,7 @@ int main(void)
     snprintf(u.a.in_name, sizeof(u.a.in_name), "USB Audio Device, USB Audio");
     snprintf(u.a.driver, sizeof(u.a.driver), "alsa");
     u.brightness = 2;
+    u.vol = 0.5f;
     u.battery = 76; u.charging = 0;
     u.sel_slot = 2; u.sel_param = 1;
     u.mode = M_CHAIN;
@@ -123,8 +124,8 @@ int main(void)
     screen_draw(fb, &u); save("21-new-fx", fb);
     u.mode = M_PICKER; u.pick_cat = CAT_STRANGE; u.pick_item = 14;
     screen_draw(fb, &u); save("22-strange-end", fb);
-    u.mode = M_CHAIN; u.line_out = 1; u.m.out_l = u.m.out_r = 0.4f;
-    screen_draw(fb, &u); screen_draw(fb, &u); save("23-line-out", fb);
+    u.mode = M_CHAIN; u.vol = 0.5f; u.m.out_l = u.m.out_r = 0.4f;
+    screen_draw(fb, &u); screen_draw(fb, &u); save("23-volume", fb);
     static const double ST[4] = { 0.35, 0.8, 1.15, 2.1 };
     for (int k = 0; k < 4; k++) { char nm[32]; snprintf(nm, sizeof nm, "24-splash-%d", k); screen_splash(fb, ST[k], "LISTENING FOR THE ADAPTER", 2); save(nm, fb); }
 
@@ -137,7 +138,7 @@ int main(void)
         CatchUi c;
         memset(&c, 0, sizeof(c));
         c.t = 3.0; c.state = CATCH_TAKE; c.level = 0.02f; c.take_s = 12.4f;
-        c.gain = -1; c.adapter = 1; c.adapter_present = 1;
+        c.mic = 1;
         c.peaks = pk; c.npeaks = 620; c.note = "BOTH SIDES";
         c.trim_a = 0.09f; c.trim_b = 0.62f; c.trim_sel = 0; c.trimmed = 1; c.trim_s = 6.57f;
         c.playing = 1; c.play_pos = 0.3f;

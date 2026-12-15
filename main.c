@@ -8,6 +8,7 @@
 #include <string.h>
 #include <signal.h>
 #include <math.h>
+#include <unistd.h>
 #include "engine.h"
 #include "audio.h"
 #include "patch.h"
@@ -24,7 +25,7 @@
 #include "mictest.h"
 #include "catch.h"
 
-#define VERSION "3.8.0"
+#define VERSION "3.9.0"
 
 enum { B_UP, B_DOWN, B_LEFT, B_RIGHT, B_A, B_B, B_X, B_Y,
        B_L1, B_R1, B_L2, B_R2, B_START, B_SELECT, B_MENU, B_COUNT };
@@ -69,10 +70,12 @@ static double clock_now(void) { return (double)(SDL_GetPerformanceCounter() - pe
 
 /* what's saved between runs */
 static int cur_patch = 0, brightness = 2, input_mode = INPUT_AUTO;
-static int line_out;   /* LINE OUT: the adapter at full level, for an iPad or recorder */
-static float trim_db = 0, level_db = 0, patch_level = 0;
+static float trim_db = 0, patch_level = 0;
 #define VOL_STEPS 20
-static int adapter_vol = VOL_STEPS;   /* the volume buttons, on the adapter: 0..VOL_STEPS */
+/* the volume buttons, on the adapter: 0..VOL_STEPS. Not remembered: every launch
+ * starts at half, so it can't open loud */
+static int adapter_vol = VOL_STEPS / 2;
+static float adapter_gain(void) { float k = (float)adapter_vol / VOL_STEPS; return k * k; }
 static int state_dirty;
 static double state_save_at;
 
@@ -164,10 +167,9 @@ static void save_state(void)
 {
     FILE *f = fopen("state.txt.tmp", "w");
     if (!f) return;
-    fprintf(f, "patch %d\ntrim %.1f\nlevel %.1f\npatch_level %.1f\ninput %d\nbrightness %d\nline_out %d\noutput %s\n", cur_patch + 1, trim_db, level_db, patch_level, input_mode, brightness, line_out, audio_output_pref());
+    fprintf(f, "patch %d\ntrim %.1f\npatch_level %.1f\ninput %d\nbrightness %d\noutput %s\n", cur_patch + 1, trim_db, patch_level, input_mode, brightness, audio_output_pref());
     fprintf(f, "view_style %d\nview_palette %d\nview_drift %d\n", view_style, view_palette, view_drift);
     fprintf(f, "warp_mode %d\n", warp_mode());
-    fprintf(f, "adapter_vol %d\n", adapter_vol);
     fx_favs_write(f);
     SlotSpec spec[NSLOTS];
     engine_get(spec);
@@ -199,12 +201,9 @@ static int load_state(void)
         if (sscanf(line, "%31s %f", k, &v) != 2) continue;
         if (!strcmp(k, "patch")) cur_patch = (int)v - 1;
         else if (!strcmp(k, "trim")) trim_db = v;
-        else if (!strcmp(k, "level")) level_db = v;
         else if (!strcmp(k, "patch_level")) patch_level = v;
         else if (!strcmp(k, "input")) input_mode = (int)v;
         else if (!strcmp(k, "brightness")) brightness = (int)v;
-        else if (!strcmp(k, "line_out")) line_out = v != 0;
-        else if (!strcmp(k, "adapter_vol")) adapter_vol = v < 0 ? 0 : v > VOL_STEPS ? VOL_STEPS : (int)v;
         else if (!strcmp(k, "warp_mode")) warp_set_mode((int)v);
         else if (!strcmp(k, "view_style")) view_style = (int)v;
         else if (!strcmp(k, "view_palette")) view_palette = (int)v;
@@ -366,14 +365,6 @@ static void nudge_trim(int dir)
     mark_dirty();
 }
 
-static void nudge_level(int dir)
-{
-    level_db = fmaxf(-30.f, fminf(6.f, level_db + dir));
-    engine_set_level(level_db);
-    say("OUTPUT LEVEL %+d DB", (int)level_db);
-    mark_dirty();
-}
-
 static void tap(double now)
 {
     const FxDef *d = sel_fx();
@@ -435,40 +426,43 @@ static void picker_choose(void)
     mode = M_SETTINGS;   /* straight on to shaping it */
 }
 
-/* Select + Y steps through the outputs. The adapter comes twice: as ADAPTER
- * (headphones or a speaker, its volume left alone) and as LINE OUT (its own
- * volume put at full, for an iPad or a recorder). */
+/* Select + Y switches between the outputs: ADAPTER and BRICK */
 static void next_output(void)
 {
     OutChoice o[MAX_OUTS];
     int n = audio_outputs(o, MAX_OUTS);
-    int dev[MAX_OUTS * 2], line[MAX_OUTS * 2], m = 0;
-    for (int i = 0; i < n; i++) {
-        dev[m] = i; line[m++] = 0;
-        if (!strcmp(o[i].label, "ADAPTER")) { dev[m] = i; line[m++] = 1; }
-    }
-    if (m <= 1) { say("ONLY ONE OUTPUT FOUND"); return; }
-    int cd = audio_output_current(o, n), cur = -1;
-    for (int k = 0; k < m; k++) if (dev[k] == cd && line[k] == (line_out && !strcmp(o[cd].label, "ADAPTER"))) cur = k;
-    int next = (cur + 1) % m;
-    if (line_out && !line[next]) line_mix_restore();   /* leaving LINE OUT: put the adapter's volume back */
-    line_out = line[next];
-    if (dev[next] != cd) audio_choose_output(o[dev[next]].key);
+    if (n <= 1) { say("ONLY ONE OUTPUT FOUND"); return; }
+    audio_choose_output(o[(audio_output_current(o, n) + 1) % n].key);
     AudioStatus a;
     audio_status(&a);
     if (!a.out_ok) say("THAT OUTPUT WOULDN'T OPEN");
-    else if (line_out) say("LINE OUT: ADAPTER AT FULL. SET LEVEL WITH SEL+L2/R2");
     else say("OUTPUT: %s (%.28s)", a.out_label, a.out_name);
     mark_dirty();
 }
 
-/* keeps the adapter at full while LINE OUT is chosen, also after it's unplugged and back */
-static void line_out_tick(const AudioStatus *a)
+/* On the adapter SKIFF does the volume itself: the adapter's own volume is put
+ * all the way up and the volume buttons turn SKIFF's sound. Only where the
+ * buttons can be read, or there would be no way to turn it down. The adapter's
+ * old volume comes back on the speaker and on quitting. */
+static void adapter_tick(const AudioStatus *a, double now)
 {
-    static char applied[96];
-    if (!a->out_ok) { applied[0] = 0; return; }
-    if (!line_out || strcmp(a->out_label, "ADAPTER") != 0 || strncmp(a->out_key, "alsa:", 5) != 0) { applied[0] = 0; return; }
-    if (!strcmp(applied, a->out_key)) return;
+    static char seen[96], applied[96];
+    static double since;
+    int mine = a->out_ok && !strcmp(a->out_label, "ADAPTER") && volkeys_found();
+    audio_set_volume(mine ? adapter_gain() : 1.f);
+    if (!mine || strncmp(a->out_key, "alsa:", 5) != 0) {
+        seen[0] = 0;
+        if (a->out_ok && applied[0]) {   /* switched away: put it back, if it's still plugged in */
+            char path[128];
+            snprintf(path, sizeof(path), "/proc/asound/%s", applied + 5);
+            if (access(path, F_OK) == 0) line_mix_restore();
+        }
+        applied[0] = 0;
+        return;
+    }
+    if (strcmp(seen, a->out_key) != 0) { snprintf(seen, sizeof(seen), "%s", a->out_key); since = now; applied[0] = 0; }
+    /* a moment first, so SKIFF's own volume is down before the adapter goes up */
+    if (applied[0] || now - since < 0.25) return;
     line_mix_full(a->out_key + 5);
     snprintf(applied, sizeof(applied), "%s", a->out_key);
 }
@@ -574,6 +568,7 @@ static void catch_press(int b, double now)
         break;
     case B_X:
         if (st != CATCH_TAKE) break;
+        if (!catch_has_mic()) { say("PLUG IN THE ADAPTER AND MIC TO RECORD"); break; }
         if (!catch_take_saved() && (over_armed < 0 || now - over_armed > 4.0)) {
             over_armed = now;
             say("NOT SAVED: X AGAIN RECORDS OVER IT, START SAVES IT");
@@ -589,27 +584,13 @@ static void catch_press(int b, double now)
         else if (r < 0) say("STILL SAVING...");
         else say("SAVING...");
         break; }
-    case B_Y: {
-        int r = catch_switch_input();
-        if (r < 0) say("PLUG IN THE ADAPTER TO USE ITS MIC JACK");
-        else if (r > 0) say(catch_input_adapter() ? "INPUT: ADAPTER MIC JACK" : "INPUT: THE BRICK'S OWN MIC");
-        break; }
     case B_LEFT: case B_RIGHT:         /* a take: slide the chosen marker; held, it speeds up */
         if (st != CATCH_TAKE) break;
         if (!catch_trim_move(b == B_LEFT ? -1 : 1, 0)) { if (catch_saving()) say("STILL SAVING..."); break; }
         start_repeat(b, now);
         break;
-    case B_UP: case B_DOWN:
-        if (st == CATCH_TAKE) {         /* a take: Up / Down choose the START or END marker */
-            catch_trim_select(!catch_trim_sel());
-            break;
-        }
-        if (catch_gain(NULL, NULL) < 0) {
-            say(catch_input_adapter() ? "NO LEVEL FOR THE ADAPTER: SET IT ON YOUR MIC" : "THIS SYSTEM HAS NO MIC LEVEL");
-            break;
-        }
-        catch_gain_step(b == B_UP ? 1 : -1);
-        start_repeat(b, now);
+    case B_UP: case B_DOWN:            /* a take: choose the START or END marker */
+        if (st == CATCH_TAKE) catch_trim_select(!catch_trim_sel());
         break;
     case B_B: case B_R1: leave_catch(M_CHAIN); break;   /* R1: the tab to the right, the rack */
     }
@@ -662,8 +643,6 @@ static void press(int b)
             if (now < save_confirm_until) { save_patch(cur_patch); save_confirm_until = 0; }
             else { save_confirm_until = now + 2.5; say("SELECT + A AGAIN TO SAVE OVER %02d", cur_patch + 1); }
             break;
-        case B_L2: nudge_level(-1); start_repeat(b, now); break;
-        case B_R2: nudge_level(1); start_repeat(b, now); break;
         case B_B:
             input_mode = (input_mode + 1) % INPUT_MODES;
             engine_set_input_mode(input_mode);
@@ -846,12 +825,11 @@ static void repeat_tick(double now)
         }
         break;
     case B_L2: case B_R2:
-        if (held[B_SELECT]) nudge_level(rep_btn == B_L2 ? -1 : 1);
-        else nudge_trim(rep_btn == B_L2 ? -1 : 1);
+        if (!held[B_SELECT]) nudge_trim(rep_btn == B_L2 ? -1 : 1);
         rep_next = now + 0.12;
         break;
-    case B_UP:   if (mode == M_PATCHES) patch_sel = (patch_sel + NPATCHES - 1) % NPATCHES; else if (mode == M_CATCH && catch_state() != CATCH_TAKE) catch_gain_step(1); break;
-    case B_DOWN: if (mode == M_PATCHES) patch_sel = (patch_sel + 1) % NPATCHES; else if (mode == M_CATCH && catch_state() != CATCH_TAKE) catch_gain_step(-1); break;
+    case B_UP:   if (mode == M_PATCHES) patch_sel = (patch_sel + NPATCHES - 1) % NPATCHES; break;
+    case B_DOWN: if (mode == M_PATCHES) patch_sel = (patch_sel + 1) % NPATCHES; break;
     }
 }
 
@@ -1277,10 +1255,10 @@ int main(int argc, char **argv)
     if (!load_state()) load_patch(cur_patch);
     if (patch_moved(cur_patch) >= 0) cur_patch = patch_moved(cur_patch);   /* it moved up past the presets */
     engine_set_trim(trim_db);
-    engine_set_level(level_db);
     engine_set_patch_level(patch_level);
     engine_set_input_mode(input_mode);
     splash_frame("LISTENING FOR THE ADAPTER");
+    audio_set_volume(adapter_gain());   /* half from the first sound, until the output is known */
     audio_start(&acfg);
     /* let the bobber land: about two seconds in all, or less if a button is pressed */
     while (running && !splash_skip && clock_now() - splash_t0 < 2.2) {
@@ -1431,18 +1409,17 @@ int main(int argc, char **argv)
         ui.key_col = key_col;
         engine_meters(&ui.m);
         audio_status(&ui.a);
-        line_out_tick(&ui.a);
-        ui.line_out = line_out && ui.a.out_ok && !strcmp(ui.a.out_label, "ADAPTER");
+        adapter_tick(&ui.a, now);
+        ui.vol = ui.a.out_ok && !strcmp(ui.a.out_label, "ADAPTER") && volkeys_found() ? (float)adapter_vol / VOL_STEPS : -1.f;
         {
             static char last_out[80] = "";
             char now_out[80];
             snprintf(now_out, sizeof(now_out), "%s|%s", ui.a.out_label, ui.a.out_name);
-            if (last_out[0] && strcmp(now_out, last_out) != 0 && ui.a.out_ok && !ui.line_out)
+            if (last_out[0] && strcmp(now_out, last_out) != 0 && ui.a.out_ok)
                 say("OUTPUT: %s (%.24s)%s", ui.a.out_label, ui.a.out_name, ui.a.out_fallback ? " - CHOSEN ONE MISSING" : "");
             if (ui.a.out_ok) snprintf(last_out, sizeof(last_out), "%s", now_out);
         }
         ui.trim_db = trim_db;
-        ui.level_db = level_db;
         ui.input_mode = input_mode;
         ui.muted = engine_muted();
         ui.brightness = brightness;
@@ -1479,12 +1456,7 @@ int main(int argc, char **argv)
             c.take_s = catch_take_seconds();
             c.play_pos = catch_play_pos();
             c.playing = catch_playing();
-            c.gain = catch_gain(&c.gain_max, &c.boost_from);
-            c.adapter = catch_input_adapter();
-            static int adapter_seen;
-            static double adapter_check;
-            if (now >= adapter_check) { adapter_seen = catch_adapter_present(); adapter_check = now + 1.0; }
-            c.adapter_present = adapter_seen;
+            c.mic = catch_has_mic();
             c.peaks = catch_peaks(&c.npeaks);
             c.error = catch_mic_error();
             c.note = catch_mic_note();
@@ -1521,7 +1493,7 @@ int main(int argc, char **argv)
             }
         }
         {   /* the volume buttons. On the adapter SKIFF turns its own output (the
-             * system can't); LINE OUT stays fixed; the speaker is the system's job. */
+             * system can't); the speaker is the system's job. */
             static int vpct, vmute;
             static double vshow = -10;
             AudioStatus as;
@@ -1529,20 +1501,13 @@ int main(int argc, char **argv)
             int adapter = as.out_ok && !strcmp(as.out_label, "ADAPTER") && volkeys_found();
             int steps = volkeys_poll(now), sp, sm;
             int sys = volmon_changed(&sp, &sm);
-            if (adapter && !line_out) {
+            if (adapter) {
                 if (steps) {
                     int v = adapter_vol + steps;
                     adapter_vol = v < 0 ? 0 : v > VOL_STEPS ? VOL_STEPS : v;
                     vpct = adapter_vol * 100 / VOL_STEPS; vmute = 0; vshow = now;
-                    mark_dirty();
                 }
-                float k = (float)adapter_vol / VOL_STEPS;
-                audio_set_volume(k * k);
-            } else {
-                audio_set_volume(1.f);
-                if (adapter && steps) say("LINE OUT: VOLUME IS FIXED. SEL+Y TO CHANGE OUTPUT");
-                else if (!adapter && sys) { vpct = sp; vmute = sm; vshow = now; }
-            }
+            } else if (sys) { vpct = sp; vmute = sm; vshow = now; }
             double age = now - vshow;
             float va = age < 0.12 ? (float)(age / 0.12) : age < 1.6 ? 1.f : age < 2.0 ? (float)((2.0 - age) / 0.4) : 0.f;
             if (volume_popup) screen_volume(fb, vpct, vmute, va);
@@ -1566,6 +1531,7 @@ int main(int argc, char **argv)
     volmon_stop();
     volkeys_close();
     audio_stop();
+    line_mix_restore();   /* the adapter's own volume, as it was */
     engine_shutdown();
     free(fb);
     if (pad) SDL_GameControllerClose(pad);

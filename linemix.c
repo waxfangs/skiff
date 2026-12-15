@@ -1,4 +1,4 @@
-/* SKIFF - LINE OUT mixer settings, done with the system's amixer tool */
+/* SKIFF - the adapter's output volume, done with the system's amixer tool */
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -42,14 +42,17 @@ void line_mix_full(const char *card)
     char cmd[512], line[256];
     snprintf(cmd, sizeof(cmd), "amixer -c %s scontrols 2>/dev/null", card);
     FILE *p = popen(cmd, "r");
-    if (!p) { nlog("line out: amixer not available"); return; }
+    if (!p) { nlog("adapter volume: amixer not available"); return; }
     char ctl[16][64];
     int n = 0;
     while (n < 16 && fgets(line, sizeof(line), p)) {
         char *a = strchr(line, '\''), *b = a ? strrchr(line, '\'') : NULL;
         if (!a || b <= a || b - a - 1 >= 64) continue;
         snprintf(ctl[n], sizeof(ctl[n]), "%.*s", (int)(b - a - 1), a + 1);
-        if (safe_ctl(ctl[n])) n++;
+        /* outputs only: turning up a mic or line-in control would play the input
+         * straight back out (feedback) */
+        if (safe_ctl(ctl[n]) && !strstr(ctl[n], "Mic") && !strstr(ctl[n], "Capture") && !strstr(ctl[n], "Input") &&
+            !strstr(ctl[n], "Sidetone") && strcmp(ctl[n], "Line") != 0) n++;
     }
     pclose(p);
     /* remember what it was (only the first time, so a second LINE doesn't overwrite it) */
@@ -61,10 +64,10 @@ void line_mix_full(const char *card)
         int pct = playback_pct(card, ctl[i]);
         if (pct < 0) continue;
         if (f) fprintf(f, "%s|%s|%d\n", card, ctl[i], pct);
-        snprintf(cmd, sizeof(cmd), "amixer -q -c %s sset '%s' 100%% unmute >/dev/null 2>&1 || amixer -q -c %s sset '%s' 100%% >/dev/null 2>&1",
+        snprintf(cmd, sizeof(cmd), "amixer -q -c %s sset '%s' playback 100%% unmute >/dev/null 2>&1 || amixer -q -c %s sset '%s' playback 100%% >/dev/null 2>&1",
                  card, ctl[i], card, ctl[i]);
         int rc = system(cmd);
-        nlog("line out: %s '%s' was %d%%, now 100%% (%s)", card, ctl[i], pct, rc == 0 ? "ok" : "failed");
+        nlog("adapter volume: %s '%s' was %d%%, now 100%% (%s)", card, ctl[i], pct, rc == 0 ? "ok" : "failed");
     }
     if (f) fclose(f);
 }
@@ -79,9 +82,9 @@ void line_mix_restore(void)
         int pct;
         if (sscanf(line, "%63[^|]|%63[^|]|%d", card, ctl, &pct) != 3 || !safe_id(card) || !safe_ctl(ctl)) continue;
         char cmd[512];
-        snprintf(cmd, sizeof(cmd), "amixer -q -c %s sset '%s' %d%% >/dev/null 2>&1", card, ctl, pct);
+        snprintf(cmd, sizeof(cmd), "amixer -q -c %s sset '%s' playback %d%% >/dev/null 2>&1", card, ctl, pct);
         int rc = system(cmd);
-        nlog("line out off: %s '%s' back to %d%% (%s)", card, ctl, pct, rc == 0 ? "ok" : "failed");
+        nlog("adapter volume back: %s '%s' back to %d%% (%s)", card, ctl, pct, rc == 0 ? "ok" : "failed");
     }
     fclose(f);
     remove(RESTORE_FILE);

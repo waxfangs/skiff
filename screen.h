@@ -20,7 +20,8 @@ typedef struct {
     int battery, charging;       /* battery -1 = unknown */
     Meters m;
     AudioStatus a;
-    float trim_db, level_db;
+    float trim_db;
+    float vol;                  /* SKIFF's volume on the adapter, 0..1; -1: the system's volume */
     int input_mode, muted;
     int brightness;             /* 0..4 */
     const char *toast;
@@ -32,7 +33,6 @@ typedef struct {
     const char *name_text, *name_title;
     int key_row, key_col;
     int help;
-    int line_out;           /* LINE OUT: the adapter at full level, for an iPad or recorder */
     int is_pi;              /* running on the Raspberry Pi box */
     float temp_c;           /* its chip, -1 unknown */
     int low_power, slowed;  /* the supply can't keep up / the chip is holding back */
@@ -47,9 +47,7 @@ typedef struct {
     float level;            /* the mic right now, 0..1 */
     float rec_s, take_s, play_pos;
     int playing;
-    int gain, gain_max;     /* gain -1: no control (or the adapter) */
-    int boost_from;         /* above this the level is the digital boost */
-    int adapter, adapter_present;   /* recording from the adapter's mic jack / one is plugged in */
+    int mic;                /* the adapter's mic is open */
     const float *peaks;
     int npeaks;
     const char *error, *note;
