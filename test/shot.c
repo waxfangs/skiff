@@ -154,6 +154,17 @@ int main(void)
         c.toast = "RACK HAS NOTHING ON: TRYING 07 LONG NAMED PATCH XY"; c.toast_a = 1;
         screen_catch(fb, &c);
         save("catch_ringing", fb);
+        c.ringing = 0; c.toast_a = 0; c.playing = 1;
+        c.print = PRINT_TAKE; c.print_s = 2.6f; c.print_pos = 0.396f;
+        screen_catch(fb, &c);
+        save("catch_print", fb);
+        c.playing = 0; c.print = PRINT_TAIL; c.print_pos = 1; c.print_tail = 4.2f;
+        screen_catch(fb, &c);
+        save("catch_print_tail", fb);
+        c.print = PRINT_IDLE; c.saved = 1;
+        c.toast = "SAVED: CATCH/catch_1215_01_fx07.wav"; c.toast_a = 1;
+        screen_catch(fb, &c);
+        save("catch_print_saved", fb);
     }
     free(fb);
     return 0;

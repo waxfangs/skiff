@@ -259,6 +259,7 @@ static void playback_cb(void *ud, Uint8 *stream, int len)
         catch_mix = 1.f;
         catch_fill(buf_l, buf_r, frames);
         engine_process(buf_l, buf_r, frames);
+        catch_print_feed(buf_l, buf_r, frames);   /* saving with effects: kept here, before the volume */
     } else if (cat || catch_mix > 0.f) {
         float step = 1.f / (0.02f * (float)rate);
         if (catch_mix < 1.f) engine_process(buf_l, buf_r, frames);   /* the rack, fading out or back in */

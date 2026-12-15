@@ -869,7 +869,7 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
                 dr_text(fx + 4, dy + dh - 15, nm, 1, on ? col(30, 20, 10) : GREY, 1.f);
             }
         }
-        if (c->state == CATCH_TAKE && c->playing) {
+        if (c->state == CATCH_TAKE && c->playing && c->print != PRINT_WAIT) {
             int ph = dx + 4 + (int)(c->play_pos * (dw - 8));
             dr_vline(ph, dy + 22, dy + dh - 22, WARM, 1.f);
         }
@@ -879,6 +879,14 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
             char t[32];
             snprintf(t, sizeof(t), "REC  %02d:%02d / %02d:00", (int)c->rec_s / 60, (int)c->rec_s % 60, CATCH_MAX_S / 60);
             dr_text(dx + 26, dy + 10, t, 1, RED, 1.f);
+        } else if (c->print != PRINT_IDLE) {
+            float blink = 0.5f + 0.5f * sinf((float)c->t * 4.f);
+            dr_disc(dx + 16, dy + 14, 4.5f, RED, blink);
+            char t[64];
+            if (c->print >= PRINT_TAIL) snprintf(t, sizeof(t), "KEEPING THE ECHOES  %d S", (int)c->print_tail);
+            else snprintf(t, sizeof(t), "SAVING WITH EFFECTS  %02d:%02d / %02d:%02d", (int)c->print_s / 60, (int)c->print_s % 60,
+                          (int)(c->trim_s + 0.5f) / 60, (int)(c->trim_s + 0.5f) % 60);
+            dr_text(dx + 26, dy + 10, t, 1, WARM, 1.f);
         } else {
             char t[48];
             if (c->trimmed) snprintf(t, sizeof(t), "TRIMMED  %.2f S OF %.1f S", c->trim_s, c->take_s);
@@ -898,18 +906,24 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
 
     /* the mic's level and gain */
     int my = dy + dh + 16, mx = dx, mw = dw;
-    dr_text(mx, my - 1, "IN", 1, GREY, 0.9f);
+    int printing = c->print != PRINT_IDLE;   /* saving with effects: the bar shows how far it's got */
+    dr_text(mx, my - 1, printing ? "SAVE" : "IN", 1, GREY, 0.9f);
     int bx = mx + 30, bw = mw - 30;
     dr_round(bx, my - 3, bw, 12, 4, col(12, 12, 14), 1.f);
     float lv = c->level > 1e-5f ? (20.f * log10f(c->level) + 60.f) / 60.f : 0.f;
     if (lv < 0) lv = 0;
     if (lv > 1) lv = 1;
-    if (c->state != CATCH_NOMIC && lv > 0.01f) {
+    if (printing) {
+        int lw = (int)(bw * c->print_pos);
+        if (lw > 5) dr_round(bx, my - 3, lw, 12, 4, ORANGE, 0.95f);
+    } else if (c->state != CATCH_NOMIC && lv > 0.01f) {
         Col lc = c->level >= 0.99f ? RED : lv > 0.8f ? AMBER : GREEN;
         int lw = (int)(bw * lv);
         dr_round(bx, my - 3, lw < 6 ? 6 : lw, 12, 4, lc, 0.95f);
     }
-    if (c->level >= 0.99f && c->state != CATCH_NOMIC) dr_text_c(SCR_W / 2, my + 16, "TOO LOUD - MOVE THE MIC BACK", 1, RED, 1.f);
+    if (printing)
+        dr_text_c(SCR_W / 2, my + 16, c->print >= PRINT_TAIL ? "WAITING FOR THE ECHOES TO FADE, 15 S AT MOST" : "THE RIGHT STICK (WARP) IS RECORDED TOO", 1, ORANGE, 0.85f);
+    else if (c->level >= 0.99f && c->state != CATCH_NOMIC) dr_text_c(SCR_W / 2, my + 16, "TOO LOUD - MOVE THE MIC BACK", 1, RED, 1.f);
     else if (c->state == CATCH_REC) dr_text_c(SCR_W / 2, my + 16, "NOTHING PLAYS WHILE RECORDING", 1, GREY, 0.8f);
     else if (c->state == CATCH_TAKE)
         dr_text_c(SCR_W / 2, my + 16, c->trim_sel ? G_LEFT G_RIGHT " MOVES THE END MARKER" : G_LEFT G_RIGHT " MOVES THE START MARKER", 1, ORANGE, 0.85f);
@@ -927,8 +941,8 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
         else snprintf(thru, sizeof(thru), "DRY - Y FOR EFFECTS, L2 R2 TRY PATCHES");
         desc = thru;
     }
-    const char *keys = c->state == CATCH_REC ? "A STOP" : c->state == CATCH_NOMIC ? "R1 BACK TO THE RACK" :
-        c->state == CATCH_TAKE ? c->through ? "A PLAY  L2 R2 PATCH  Y DRY  " G_LEFT G_RIGHT " TRIM  X NEW" : "A PLAY  Y FX  " G_LEFT G_RIGHT G_UP G_DOWN " TRIM  X NEW  START SAVE" : "A RECORD";
+    const char *keys = printing ? "B CANCEL" : c->state == CATCH_REC ? "A STOP" : c->state == CATCH_NOMIC ? "R1 BACK TO THE RACK" :
+        c->state == CATCH_TAKE ? c->through ? "A PLAY   L2 R2 PATCH   Y DRY   START SAVE   X NEW" : "A PLAY  Y FX  " G_LEFT G_RIGHT G_UP G_DOWN " TRIM  X NEW  START SAVE" : "A RECORD";
     footer(&u, desc, keys);
     finish(c->brightness);
 }

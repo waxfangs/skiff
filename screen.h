@@ -51,7 +51,9 @@ typedef struct {
     const float *peaks;
     int npeaks;
     const char *error, *note;
-    int saved, saving;      /* this take is on the card / being written */
+    int saved, saving;      /* this take (with effects on: through these effects) is on the card / being written */
+    int print;              /* saving with effects: PRINT_IDLE ... */
+    float print_pos, print_s, print_tail;   /* 0..1 through the take / seconds kept / seconds of echoes so far */
     float trim_a, trim_b;   /* the START and END markers, 0..1 of the take */
     int trim_sel, trimmed;  /* the marker the D-pad moves (0 START, 1 END) / one has been moved in */
     float trim_s;           /* the length between them */

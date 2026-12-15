@@ -42,9 +42,10 @@ trimui: skiff
 > chmod +x dist-trimui/Apps/SKIFFMICTEST/launch.sh dist-trimui/Apps/SKIFF/skiff dist-trimui/Apps/SKIFF/launch.sh dist-trimui/Apps/SKIFFBUTTONS/launch.sh
 
 # PC-only checks: every effect, the chain, and screen images
-test: $(CORE) $(HDR) test/fxtest.c test/enginetest.c
+test: $(CORE) $(HDR) catch.c test/fxtest.c test/enginetest.c test/catchtest.c test/stub/SDL.h
 > $(CC) $(CFLAGS) -o fxtest test/fxtest.c $(FX) -lm && ./fxtest
 > $(CC) $(CFLAGS) -o enginetest test/enginetest.c $(CORE) -lm && ./enginetest
+> $(CC) $(CFLAGS) -I. -Itest/stub -o catchtest test/catchtest.c $(CORE) -lm && ./catchtest
 
 shots: $(CORE) $(UI) $(HDR) test/shot.c
 > mkdir -p shots && $(CC) $(CFLAGS) -o shot test/shot.c $(UI) $(CORE) -lm && ./shot
@@ -54,6 +55,6 @@ viewtest: view.c draw.c $(HDR) test/viewtest.c
 > mkdir -p shots && $(CC) $(CFLAGS) -o viewtest test/viewtest.c view.c draw.c -lm && ./viewtest shots
 
 clean:
-> rm -rf skiff dist dist-pi dist-trimui fxtest enginetest shot viewtest shots
+> rm -rf skiff dist dist-pi dist-trimui fxtest enginetest catchtest shot viewtest shots
 
 .PHONY: port pi trimui test shots viewtest clean

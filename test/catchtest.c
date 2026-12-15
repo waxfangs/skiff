@@ -1,0 +1,151 @@
+/* CATCH's saving with effects, through the real chain and real presets.
+ * catch.c is included whole so a take can be put in without a mic. */
+#include "../catch.c"
+#include "../engine.h"
+#include "../patch.h"
+
+void audio_lock(void) {}
+void audio_unlock(void) {}
+void audio_hold_input(int h) { (void)h; }
+void nlog(const char *f, ...) { (void)f; }
+
+static int fails;
+static void check(const char *what, int ok) { printf("  %-58s %s\n", what, ok ? "yes" : "NO"); fails += !ok; }
+
+static void fake_take(float seconds)
+{
+    raw_n = (int)(seconds * rate);
+    for (int i = 0; i < raw_n; i++) {
+        float t = i / (float)rate;
+        raw[2 * i] = raw[2 * i + 1] = 0.4f * sinf(6.2832f * 220.f * t) * expf(-fmodf(t, 0.5f) * 5.f);
+    }
+    take_base[0] = 0;
+    keep_take();
+    state = CATCH_TAKE;
+}
+
+/* what audio.c and main.c do; returns how many seconds it ran */
+static float print(const char *tag, float out_peak[1], int cancel_at)
+{
+    static float l[512], r[512];
+    int n = 0;
+    out_peak[0] = 0;
+    catch_set_through(1);
+    if (catch_print_start(tag) != 1) return -1;
+    while (catch_print_state() != PRINT_DONE && n < 200 * rate) {
+        catch_fill(l, r, 512);
+        engine_process(l, r, 512);
+        catch_print_feed(l, r, 512);
+        for (int i = 0; i < 512; i++) if (fabsf(l[i]) > out_peak[0]) out_peak[0] = fabsf(l[i]);
+        n += 512;
+        if (cancel_at && n > cancel_at) { catch_print_cancel(); return 0; }
+    }
+    catch_print_save();
+    return n / (float)rate;
+}
+
+static int wav(const char *name, int *ch, float *sec, float *last)
+{
+    char path[400];
+    unsigned char h[44], e[6];
+    snprintf(path, sizeof(path), "%s/%s", save_dir, name);
+    FILE *f = fopen(path, "rb");
+    if (!f || fread(h, 1, 44, f) != 44) { if (f) fclose(f); return 0; }
+    unsigned data = h[40] | h[41] << 8 | h[42] << 16 | (unsigned)h[43] << 24;
+    *ch = h[22];
+    *sec = data / (3.f * *ch) / (h[24] | h[25] << 8 | h[26] << 16);
+    fseek(f, 0, SEEK_END);
+    int ok = ftell(f) == 44 + (long)data && h[32] == *ch * 3;
+    fseek(f, -600, SEEK_END);
+    *last = 0;
+    if (fread(e, 1, 6, f) == 6) *last = fabsf((float)((int)((unsigned)e[0] << 8 | (unsigned)e[1] << 16 | (unsigned)e[2] << 24) >> 8) / 8388608.f);
+    fclose(f);
+    return ok;
+}
+
+static void load(int p)
+{
+    engine_load(patch_get(p)->slot);
+    engine_set_patch_level(patch_get(p)->level_db);
+}
+
+int main(void)
+{
+    char dir[] = "/tmp/skiff-catch-XXXXXX", msg[160], cmd[200];
+    if (!mkdtemp(dir)) return 1;
+    setenv("SKIFF_CATCH_DIR", dir, 1);
+    printf("catch:\n");
+    engine_init(48000.f);
+    patch_init("/tmp/skiff-no-such-patches.txt");
+    catch_open(48000.f);
+    float pk, sec, last;
+    int ch;
+
+    /* an empty rack: same length, same sound, both sides */
+    SlotSpec none[NSLOTS];
+    memset(none, 0, sizeof(none));
+    engine_load(none);
+    fake_take(2.f);
+    trim_a = rate / 2; trim_b = rate * 3 / 2;
+    print("rack", &pk, 0);
+    check("rack saved", catch_just_saved(msg, sizeof(msg)) == 1 && strstr(msg, "_01_rack.wav"));
+    check("stereo, the length of the trim", wav(msg, &ch, &sec, &last) && ch == 2 && sec > 0.99f && sec < 1.3f);
+    float worst = 0;
+    for (int i = rate / 10; i < rate * 9 / 10; i++) {
+        float best = 9;                /* the block the take starts on is exact; DC filtering moves it a hair */
+        for (int s = -2; s <= 2; s++) best = fminf(best, fabsf(raw[2 * (i + s)] - take[trim_a + i]));
+        worst = fmaxf(worst, best);
+    }
+    check("starts exactly at START, nothing lost", worst < 0.03f);
+    check("marked as saved, for these effects only", catch_print_saved("rack") && !catch_print_saved("fx07") && !catch_take_saved());
+
+    /* the dry take gets the same number; again: a new name */
+    catch_save();
+    check("dry take shares its number", catch_just_saved(msg, sizeof(msg)) == 1 && strstr(msg, "_01.wav"));
+    print("rack", &pk, 0);
+    check("the same again doesn't overwrite", catch_just_saved(msg, sizeof(msg)) == 1 && strstr(msg, "_01_rack_2.wav"));
+    print("rack", &pk, rate / 2);
+    check("cancelled: nothing saved", catch_just_saved(msg, sizeof(msg)) == 0 && catch_print_state() == PRINT_IDLE);
+    trim_a = 0; take_id++;
+    catch_save();
+    check("trimmed again, the dry take gets a new number", catch_just_saved(msg, sizeof(msg)) == 1 && strstr(msg, "_02.wav"));
+    fake_take(1.f);
+    print("rack", &pk, 0);
+    check("a new take, a new number", catch_just_saved(msg, sizeof(msg)) == 1 && strstr(msg, "_03_rack.wav"));
+    for (int i = 0; i < take_n; i++) take[i] = 0;
+    print("rack", &pk, 0);
+    check("silence isn't saved", catch_just_saved(msg, sizeof(msg)) == -1);
+
+    /* every preset: it ends, isn't silent, doesn't clip, and finishes quietly */
+    int bad = 0, capped = 0, done = 0;
+    float longest = 0;
+    fake_take(2.f);
+    for (int p = 0; p < NPATCHES; p++) {
+        if (!patch_get(p)->used) continue;
+        char tag[16];
+        snprintf(tag, sizeof(tag), "fx%02d", p + 1);
+        load(p);
+        float ran = print(tag, &pk, 0);
+        int ok = catch_just_saved(msg, sizeof(msg)) == 1 && wav(msg, &ch, &sec, &last);
+        ok = ok && ch == 2 && sec >= 2.f && sec < 17.1f && pk > 0.01f && pk <= 1.f && last < 0.003f;
+        if (!ok) { printf("    %s %s: %.1f s, peak %.2f, end %.4f\n", tag, patch_get(p)->name, sec, pk, last); bad++; }
+        if (sec > 16.9f) capped++;
+        if (ran > longest) longest = ran;
+        done++;
+    }
+    printf("  %d presets: %d wrong, %d reach the 15 s limit, longest save %.1f s\n", done, bad, capped, longest);
+    fails += bad;
+
+    /* the longest take with the longest tail fits */
+    fake_take(60.f);
+    load(0);
+    float ran = print("fx01", &pk, 0);
+    check("a full 60 s take saves", catch_just_saved(msg, sizeof(msg)) == 1 && wav(msg, &ch, &sec, &last) && sec >= 60.f && sec <= 75.1f && ran < 77.f);
+
+    catch_close();
+    engine_shutdown();
+    snprintf(cmd, sizeof(cmd), "rm -rf %s", dir);
+    if (system(cmd)) {}
+    printf(fails ? "%d FAILURES\n" : "all good\n", fails);
+    return fails != 0;
+}

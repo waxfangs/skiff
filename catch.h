@@ -1,5 +1,5 @@
 /* SKIFF - CATCH: record a sound with the adapter's mic, play it back and save it as a WAV.
- * Stage 4 of CATCH (capture, trimming and saving). The effect chain comes next.
+ * Capture, trimming, hearing it through the effects, and saving it dry or with them.
  *
  * While CATCH is open it owns the output: SKIFF's rack is faded out, the live
  * input is let go (it may be the same mic) and nothing plays while recording,
@@ -9,6 +9,7 @@
 #define SKIFF_CATCH_H
 
 #define CATCH_MAX_S 60
+#define CATCH_TAIL_S 15               /* a save with effects keeps at most this much ringing after the take */
 #define CATCH_PEAKS_PER_S 50           /* the waveform: one peak per 20 ms */
 #define CATCH_MAX_PEAKS (CATCH_MAX_S * CATCH_PEAKS_PER_S)
 
@@ -50,6 +51,23 @@ int  catch_saving(void);
 int  catch_take_saved(void);           /* this take is on the card */
 const char *catch_save_dir(void);      /* where takes go, for the log and the screen */
 int  catch_just_saved(char *msg, int size);   /* 1 saved (msg: the file name), -1 failed (msg: why); asked once */
+
+/* saving with effects ("printing"): the take plays once through the rack while
+ * what comes out is kept, stereo, before the volume. It goes on until the
+ * echoes have died away, CATCH_TAIL_S at most (the last 3 s fade). Then the
+ * main loop calls catch_print_save, which writes it like any other save.
+ * tag names the effects in the file name: "fx07", "rack". The main thread calls
+ * all of these but catch_print_feed. */
+enum { PRINT_IDLE, PRINT_WAIT, PRINT_TAKE, PRINT_TAIL, PRINT_DONE };
+int   catch_print_start(const char *tag);      /* 1 started, 0 no take, -1 still saving */
+int   catch_print_state(void);
+void  catch_print_cancel(void);                /* nothing is kept */
+int   catch_print_save(void);                  /* DONE: write it; catch_just_saved tells how it went */
+float catch_print_pos(void);                   /* 0..1 through the part between the markers */
+float catch_print_seconds(void);               /* kept so far */
+float catch_print_tail(void);                  /* seconds since the take ended */
+int   catch_print_saved(const char *tag);      /* this take, through these effects, is on the card */
+void  catch_print_feed(float *l, float *r, int n);   /* audio thread: the rack's output */
 
 /* trimming: a START and an END marker on the take. Playing and saving use
  * just the part between them; the take itself is never cut, so a marker can

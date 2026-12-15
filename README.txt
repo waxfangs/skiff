@@ -328,7 +328,7 @@ input rests.
   A           after recording: play the take / stop
   Up / Down   after recording: choose the START or END marker
   Left/Right  slide that marker (hold to go faster)
-  Start       save the take
+  Start       save the take: dry, or with its effects if they're on
   X           new take (if this one isn't saved, press X twice)
   Y           after recording: hear the take DRY or through the effects
   L2 / R2     play the take through the previous / next patch
@@ -363,8 +363,23 @@ L2 brings you back to it. If your rack has nothing switched on, Y goes to the
 next patch instead. PLAYING changes to RINGING when the take has ended but
 its echoes haven't. Each play starts the effects fresh. Your own rack is put back when you leave
 CATCH. To keep working on a patch you liked, note its number and load it in
-the rack. Saving the effected sound comes next; for now Start saves the dry
-take (press Y for DRY first).
+the rack. The X button of an effect (FREEZE, LOOP...) can't be pressed in
+CATCH, where X means a new take.
+
+SAVING WITH EFFECTS
+With effects on, Start plays the take once, from START to END, and records
+what comes out of the effects. That takes as long as the sound does. When the
+take ends it keeps listening until the echoes have faded (about 3 seconds of
+silence), 15 seconds at most; a drone that never stops is faded out over the
+last 3. It saves a stereo WAV (24-bit, 48 kHz) beside the dry one:
+  catch_1215_01.wav        the dry take
+  catch_1215_01_fx07.wav   the same take through patch 07
+  catch_1215_01_rack.wav   the same take through your own rack
+The dry take isn't changed, and you can save it through as many patches as you
+like. The same patch twice becomes ..._fx07_2.wav. WARP (the right stick) is
+recorded too, so you can play it while it saves. The volume buttons only
+change what you hear, not the file. B (or A, X, Y, Start, L or R) cancels, and
+then nothing is saved.
 
 MIC TEST (for CATCH)
 SKIFF MIC TEST checks the Brick's built-in mic, nothing else. Unplug the

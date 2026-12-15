@@ -25,7 +25,7 @@
 #include "mictest.h"
 #include "catch.h"
 
-#define VERSION "3.10.1"
+#define VERSION "3.11.0"
 
 enum { B_UP, B_DOWN, B_LEFT, B_RIGHT, B_A, B_B, B_X, B_Y,
        B_L1, B_R1, B_L2, B_R2, B_START, B_SELECT, B_MENU, B_COUNT };
@@ -574,9 +574,9 @@ static void aud_quiet(void)
     catch_stop_play();
 }
 
-/* play the take through a patch (or -1: your rack). The effects always start
+/* put a patch (or -1: your rack) in the take's way. The effects always start
  * fresh: no old tails. */
-static void aud_play(int patch)
+static void aud_load(int patch)
 {
     SlotSpec spec[NSLOTS];
     aud_rack(spec);
@@ -590,7 +590,43 @@ static void aud_play(int patch)
     aud_patch = patch;
     aud_used = 1;
     catch_set_through(1);              /* after loading, so nothing left in the old effects gets out */
-    catch_play_start();
+}
+
+static void aud_play(int patch) { aud_load(patch); catch_play_start(); }
+
+/* the effects in a saved file's name: fx07 is patch 07, rack is your own */
+static const char *aud_tag(void)
+{
+    static char tag[16];
+    if (aud_patch >= 0) snprintf(tag, sizeof(tag), "fx%02d", aud_patch + 1);
+    else snprintf(tag, sizeof(tag), "rack");
+    return tag;
+}
+
+/* START with effects on: play the take once and keep what comes out */
+static double print_t = -10;
+static void aud_print(double now)
+{
+    if (catch_saving()) { say("STILL SAVING..."); return; }
+    aud_load(aud_patch);
+    catch_print_start(aud_tag());
+    print_t = now;
+    toast_t = 0;
+}
+
+static void aud_print_cancel(void)
+{
+    aud_quiet();
+    catch_print_cancel();
+    say("CANCELLED - NOTHING SAVED");
+}
+
+/* main loop: once the last echo is in, hand it to the card */
+static void aud_print_tick(void)
+{
+    if (catch_print_state() != PRINT_DONE) return;
+    aud_quiet();                       /* a drone would come back when the printing lets go */
+    catch_print_save();
 }
 
 static void aud_off(void)
@@ -694,6 +730,14 @@ static void catch_press(int b, double now)
     int st = catch_state();
     static double over_armed = -1;     /* X once on a take that isn't saved: X again records over it */
     if (b != B_X) over_armed = -1;
+    if (catch_print_state() != PRINT_IDLE) {
+        /* any button calls it off, except the D-pad (the left stick is one too, and
+         * it's easily bumped while warping) and a double tap on START */
+        if (b == B_UP || b == B_DOWN || b == B_LEFT || b == B_RIGHT) return;
+        if (b == B_START && now - print_t < 0.8) return;
+        aud_print_cancel();
+        return;
+    }
     switch (b) {
     case B_A:
         if (st == CATCH_READY) catch_record();
@@ -708,7 +752,7 @@ static void catch_press(int b, double now)
         if (!catch_has_mic()) { say("PLUG IN THE ADAPTER AND MIC TO RECORD"); break; }
         if (!catch_take_saved() && (over_armed < 0 || now - over_armed > 4.0)) {
             over_armed = now;
-            say("NOT SAVED: X AGAIN RECORDS OVER IT, START SAVES IT");
+            say(catch_through() ? "DRY TAKE NOT SAVED: X AGAIN RECORDS OVER IT" : "NOT SAVED: X AGAIN RECORDS OVER IT, START SAVES IT");
             break;
         }
         over_armed = -1;
@@ -716,7 +760,7 @@ static void catch_press(int b, double now)
         catch_record();
         break;
     case B_START: {
-        if (catch_through()) { say("SAVING WITH EFFECTS COMES NEXT - Y FOR DRY"); break; }
+        if (catch_through()) { aud_print(now); break; }
         int r = catch_save();
         if (r == 0) say(st == CATCH_REC ? "STOP FIRST (A), THEN SAVE" : "RECORD SOMETHING FIRST");
         else if (r == 2) say("ALREADY SAVED");
@@ -1584,6 +1628,7 @@ int main(int argc, char **argv)
 
         if (mode == M_CATCH) {
             catch_poll(now);
+            aud_print_tick();
             {
                 char sm[160];
                 int sv = catch_just_saved(sm, sizeof(sm));
@@ -1607,8 +1652,12 @@ int main(int argc, char **argv)
             c.peaks = catch_peaks(&c.npeaks);
             c.error = catch_mic_error();
             c.note = catch_mic_note();
-            c.saved = catch_take_saved();
             c.through = catch_through();
+            c.saved = c.through ? catch_print_saved(aud_tag()) : catch_take_saved();
+            c.print = catch_print_state();
+            c.print_pos = catch_print_pos();
+            c.print_s = catch_print_seconds();
+            c.print_tail = catch_print_tail();
             c.ringing = aud_ringing(now);
             char through_name[48] = "YOUR RACK";
             if (aud_patch >= 0) snprintf(through_name, sizeof(through_name), "%02d %s", aud_patch + 1, patch_get(aud_patch)->name);
