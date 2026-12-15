@@ -12,7 +12,6 @@
 void  warp_init(float sample_rate);
 void  warp_set(float x, float y);            /* -1..1 each; 0,0 = clean */
 void  warp_process(float *l, float *r, int n);
-float warp_speed(void);                      /* the tape speed right now, for the screen (1 = normal) */
 int   warp_busy(void);                       /* still doing something (gliding back, a tail ringing) */
 
 /* Modes, like a Kaoss pad's programs. Each uses the stick its own way. */

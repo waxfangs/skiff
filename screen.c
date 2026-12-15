@@ -864,7 +864,7 @@ static void catch_wave(const CatchUi *c, int x, int y, int w, int h, Col wc, int
         for (int k = a; k < b && k < n; k++) if (c->peaks[k] > pk) pk = c->peaks[k];
         int hh = (int)(fminf(1.f, sqrtf(pk * zoom)) * (float)half);   /* a gentle curve: quiet sounds show, the mic's hiss stays a thin line */
         int outside = !rec && (px < (int)(c->trim_a * iw) || px >= (int)(c->trim_b * iw));
-        int played = !rec && run && px < (int)(c->play_pos * iw);
+        int played = !rec && run && (c->back ? px > (int)(c->play_pos * iw) : px < (int)(c->play_pos * iw));
         if (hh > 0) dr_vline(x + 4 + px, mid - hh, mid + hh, outside ? GREY : played ? SILK : wc, outside ? 0.3f : 0.9f);   /* what's trimmed off stays faintly in view */
     }
     if (rec) return;
@@ -954,14 +954,14 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
     for (int k = 0; k < 4; k++) { screw((float)(x + 7 + k * 156), CASE_TOP + 6.f); screw((float)(x + 7 + k * 156), RAIL_B + 6.f); }
 
     /* the reels: the tape winds from left to right, the minute while recording, the take while it plays */
-    float p = rec ? c->rec_s / CATCH_MAX_S : printing ? c->print_pos : take && c->playing ? c->play_pos : 0.f;
+    float p = rec ? c->rec_s / CATCH_MAX_S : printing ? c->back ? 1.f - c->print_pos : c->print_pos : take && c->playing ? c->play_pos : 0.f;
     p = p < 0 ? 0 : p > 1 ? 1 : p;
     static float turn, heard;   /* they only turn while something's running */
     static double last_t;
     float dt = (float)(c->t - last_t);
     last_t = c->t;
     if (dt < 0 || dt > 0.2f) dt = 0;
-    if (busy || (take && c->playing)) turn = fmodf(turn + dt * 1.4f, 2.f * PI_);
+    if (busy || (take && c->playing)) turn = fmodf(turn + dt * 1.4f * (take && c->playing ? c->tape_v : 1.f), 2.f * PI_);
     int ty = y + 23, th = wet ? 72 : 100;
     float r = wet ? 32.f : 44.f, lx = (float)x + (wet ? 46.f : 64.f), rx = (float)(x + w) - (wet ? 46.f : 64.f), ry = (float)ty + (wet ? 36.f : 49.f);
     dr_round(x + 8, ty, w - 16, th, 4, col(44, 45, 49), 1.f);
@@ -976,7 +976,10 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
     }
     heard = fall(heard, now, dt, 6.f);
 
+    char sp[32] = "";                        /* said again wherever it matters, unless it's just normal */
+    if (take && (!c->normal || c->back)) snprintf(sp, sizeof(sp), "%s%s%s", c->normal ? "" : c->speed, !c->normal && c->back ? " " : "", c->back ? "BACKWARDS" : "");
     if (wet) {
+        dr_text(x + 12, y + 7, sp, 1, WET, 1.f);
         catch_wave(c, x + 88, ty + 10, w - 176, 52, WET, 0);
         if (c->ringing || c->print >= PRINT_TAIL) dr_text_r(x + w - 12, y + 7, "ECHOES RINGING", 1, WET, 1.f);
         else if (c->playing) dr_text_r(x + w - 12, y + 7, "PLAYING", 1, WET, 1.f);
@@ -1006,6 +1009,12 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
         dr_text_c(SCR_W / 2 + 74, ty + 24, "REC", 1, GREY, 0.9f);
         led(SCR_W / 2 - 74.f, ty + 16.f, GREEN, c->mic && c->state != CATCH_NOMIC ? 1.f : 0.f);
         dr_text_c(SCR_W / 2 - 74, ty + 24, "MIC", 1, GREY, 0.9f);
+        if (take) {                          /* tape speed and direction, with the buttons that change them */
+            dr_text_c(SCR_W / 2 - 74, ty + 41, c->speed, 2, c->normal ? SILK : ORANGE, 1.f);
+            dr_text_c(SCR_W / 2 - 74, ty + 61, "L2 SPEED R2", 1, GREY, 0.9f);
+            dr_text_c(SCR_W / 2 + 74, ty + 41, c->back ? "BACK" : "FWD", 2, c->back ? ORANGE : SILK, 1.f);
+            dr_text_c(SCR_W / 2 + 74, ty + 61, "L1 TURNS", 1, GREY, 0.9f);
+        }
 
         /* the display: the waveform, or what to do first */
         int dx = x + 10, dy = ty + th + 8, dw = w - 20, dh = 132;
@@ -1037,14 +1046,15 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
         keys = "B CANCEL";
     } else if (take) {
         int saved = wet ? c->saved_fx : c->saved_dry;
+        snprintf(at, sizeof(at), "%s%s%s", c->normal ? "" : " ", c->normal ? "" : c->speed, c->back ? " REV" : "");
         if (c->saving) catch_line(c, NULL, "SAVING...", WARM);
         else if (saved) {
-            if (wet) snprintf(t, sizeof(t), "SAVED WITH %s", c->through_short);
-            else snprintf(t, sizeof(t), "SAVED DRY");
+            if (wet) snprintf(t, sizeof(t), "SAVED WITH %s%s", c->through_short, at);
+            else snprintf(t, sizeof(t), "SAVED DRY%s", at);
             catch_line(c, NULL, t, GREEN);
         } else {
-            if (wet) snprintf(t, sizeof(t), "SAVES WITH %s", c->through_short);
-            else snprintf(t, sizeof(t), "SAVES DRY");
+            if (wet) snprintf(t, sizeof(t), "SAVES WITH %s%s", c->through_short, at);
+            else snprintf(t, sizeof(t), "SAVES DRY%s", at);
             catch_line(c, "START", t, side);
         }
         keys = wet ? "A PLAY   " G_LEFT G_RIGHT " PATCH   " G_UP G_DOWN " SURPRISE   Y FLIP TO DRY   X CLEAR"

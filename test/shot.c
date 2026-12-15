@@ -138,7 +138,7 @@ int main(void)
         CatchUi c;
         memset(&c, 0, sizeof(c));
         c.t = 3.0; c.state = CATCH_TAKE; c.level = 0.02f; c.take_s = 12.4f;
-        c.mic = 1; c.brightness = 2;
+        c.mic = 1; c.brightness = 2; c.speed = "1X"; c.normal = 1; c.tape_v = 1;
         c.peaks = pk; c.npeaks = 620;
         c.trim_a = 0.09f; c.trim_b = 0.62f; c.trimmed = 1; c.trim_s = 6.57f;
 #define SHOT(name) do { screen_catch(fb, &c); screen_tabs(fb, 0, 1.f); save(name, fb); } while (0)
@@ -147,6 +147,8 @@ int main(void)
         c.trim_sel = 1; c.playing = 1; c.play_pos = 0.3f; SHOT("catch_dry_playing");
         c.playing = 0; c.saving = 1; SHOT("catch_dry_saving");
         c.saving = 0; c.saved_dry = 1; SHOT("catch_dry_saved");
+        c.speed = "1/2X"; c.normal = 0; c.back = 1; c.tape_v = -0.5f; c.playing = 1; SHOT("catch_dry_half_back");
+        c.speed = "1X"; c.normal = 1; c.back = 0; c.tape_v = 1; c.playing = 0;
         c.trim_a = 0.30f; c.trim_b = 0.33f; c.trim_s = 0.37f; c.saved_dry = 0; SHOT("catch_dry_tiny");
         c.trim_a = 0; c.trim_b = 1; c.trimmed = 0; c.trim_s = c.take_s = 60.f; c.trim_sel = 0; SHOT("catch_dry_whole");
         c.trim_a = 0.09f; c.trim_b = 0.62f; c.trimmed = 1; c.trim_s = 6.57f; c.take_s = 12.4f;
@@ -175,6 +177,8 @@ int main(void)
         c.nfx = 1; c.toast = "DRY NOT SAVED! X AGAIN TO LOSE IT"; c.toast_a = 1; SHOT("catch_fx_1_warning");
         c.toast_a = 0; c.nfx = 4;
         c.surprise = 1; c.through_name = "AMBER LANTERN"; snprintf(c.through_short, sizeof(c.through_short), "SURPRISE"); SHOT("catch_fx_surprise");
+        c.speed = "3/4X"; c.normal = 0; c.back = 1; SHOT("catch_fx_surprise_slow_back");
+        c.speed = "1X"; c.normal = 1; c.back = 0;
         c.print = PRINT_TAKE; SHOT("catch_fx_surprise_saving");
         c.print = PRINT_IDLE; c.surprise = 0; c.through = 0; c.nfx = 0;
         c.state = CATCH_REC; c.rec_s = 23.4f; c.level = 0.25f; SHOT("catch_rec");

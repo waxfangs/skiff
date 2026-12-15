@@ -152,6 +152,63 @@ int main(void)
     catch_record();
     check("and A can't record", catch_state() == CATCH_NOMIC && !storing);
 
+    /* tape speed: pitch, length, direction, names, and what counts as saved */
+    load(0);
+    engine_load(none);
+    fake_take(2.f);
+    for (int i = 0; i < take_n; i++) take[i] = 0.4f * sinf(6.2831853f * 440.f * i / (float)rate);   /* steady, to measure */
+    check("a new take is at normal speed, forwards", catch_speed() == CATCH_NORMAL && !catch_backwards());
+    static const char *NAMES[CATCH_SPEEDS] = { "_quarter.wav", "_third.wav", "_half.wav", "_twothirds.wav", "_threequarter.wav", ".wav", "_fast.wav", "_double.wav" };
+    while (catch_speed_step(-1)) {}
+    int good = 1;
+    for (int k = 0; k < CATCH_SPEEDS; k++) {
+        good = good && catch_speed() == k && !catch_take_saved() && catch_save() == 1 && catch_just_saved(msg, sizeof(msg)) == 1;
+        good = good && strstr(msg, NAMES[k]) && catch_take_saved() && catch_save() == 2;
+        good = good && wav(msg, &ch, &sec, &last) && ch == 1 && fabsf(sec - 2.f / catch_speed_ratio()) < 0.01f;
+        if (k != CATCH_NORMAL) {       /* what it should be: the same sine, at the new pitch */
+            float off = 0, hz = 440.f * catch_speed_ratio();
+            for (int i = rate / 10; i < rate; i++) off = fmaxf(off, fabsf(raw[i] - 0.4f * sinf(6.2831853f * fmodf(hz * i / (float)rate, 1.f))));
+            if (off > 0.002f) { printf("    %s is off by %.4f\n", catch_speed_label(), off); good = 0; }
+        }
+        if (!good) { printf("    stopped at %s: %s\n", catch_speed_label(), msg); break; }
+        catch_speed_step(1);
+    }
+    check("every speed saves at its pitch, length and name", good);
+    check("one recording, one number", strstr(msg, "_double.wav") && catch_take_kept());
+    catch_flip_direction();
+    check("backwards is another version, the take is still kept", !catch_take_saved() && catch_take_kept());
+    while (catch_speed() != CATCH_NORMAL) catch_speed_step(-1);
+    catch_save();
+    check("backwards, named _rev", catch_just_saved(msg, sizeof(msg)) == 1 && strstr(msg, "_rev.wav") && raw[0] == take[take_n - 1] && raw[take_n - 1] == take[0]);
+    /* what plays is what's saved */
+    catch_speed_step(-1); catch_speed_step(-1); catch_speed_step(-1);
+    catch_play_start();
+    float differ = 0;
+    static float played[6 * 48000];
+    int got = 0;
+    while (catch_playing() && got + 512 <= 6 * 48000) { catch_fill(cl, cr, 512); memcpy(played + got, cl, sizeof(cl)); got += 512; }
+    check("backwards at half speed, it ends by itself", !catch_playing() && got > 4 * rate && got < 4 * rate + 1100);
+    render(raw, raw_frames, trim_a, trim_b, catch_speed(), catch_backwards());
+    for (int i = FADE; i < 4 * rate - 2 * FADE; i++) differ = fmaxf(differ, fabsf(played[i] - raw[i]));
+    check("it plays just what's saved", differ < 0.002f);
+    print("rack", &pk, 0);
+    check("with effects: speed, then effects, in the name", catch_just_saved(msg, sizeof(msg)) == 1 && strstr(msg, "_half_rev_rack.wav") && wav(msg, &ch, &sec, &last) && sec > 3.99f && sec < 4.3f);
+    check("saved at this speed only", catch_print_saved("rack") && (catch_speed_step(-1), !catch_print_saved("rack")));
+    /* playing with it while it plays never clicks, and turning round at an edge doesn't stop it */
+    catch_play_start();
+    float was = 0, step = 0;
+    unsigned dice = 7;
+    for (int b = 0; b < 4000; b++) {
+        if (b % 9 == 0) { dice = dice * 1103515245u + 12345u; if (dice >> 16 & 1) catch_speed_step(dice >> 17 & 1 ? 1 : -1); else catch_flip_direction(); }
+        if (!catch_playing()) { was = 0; catch_play_start(); }
+        catch_fill(cl, cr, 512);
+        for (int i = 0; i < 512; i++) { step = fmaxf(step, fabsf(cl[i] - was)); was = cl[i]; }
+    }
+    check("changing speed and direction while it plays: no clicks", step < 0.06f);   /* the sine itself steps 0.046 at 2X */
+    catch_stop_play();
+    fake_take(1.f);
+    check("the next take starts normal again", catch_speed() == CATCH_NORMAL && !catch_backwards() && !catch_take_kept());
+
     /* every preset: it ends, isn't silent, doesn't clip, and finishes quietly */
     int bad = 0, capped = 0, done = 0;
     float longest = 0;
@@ -177,6 +234,9 @@ int main(void)
     load(0);
     float ran = print("fx01", &pk, 0);
     check("a full 60 s take saves", catch_just_saved(msg, sizeof(msg)) == 1 && wav(msg, &ch, &sec, &last) && sec >= 60.f && sec <= 75.1f && ran < 77.f);
+    while (catch_speed_step(-1)) {}
+    catch_save();
+    check("a full take at quarter speed: four minutes", catch_just_saved(msg, sizeof(msg)) == 1 && wav(msg, &ch, &sec, &last) && fabsf(sec - 240.f) < 0.1f);
 
     catch_close();
     engine_shutdown();

@@ -24,9 +24,21 @@ void catch_record(void);               /* READY or TAKE: start a new take */
 void catch_stop(void);                 /* REC: stop and keep it */
 void catch_clear(void);                /* TAKE: let it go; back to READY (or NOMIC), nothing records */
 void catch_play_toggle(void);
-void catch_play_start(void);            /* from the IN marker, even if already playing */
+void catch_play_start(void);            /* from the start (the OUT marker if it runs backwards), even if already playing */
 void catch_fade_out(void);              /* stop with a 5 ms fade */
 void catch_stop_play(void);            /* cut at once (the output is faded down around it) */
+
+/* Tape speed: the take plays and saves slower, faster or backwards. Playing, it
+ * glides to the new speed like a hand on the reel. The take itself is never
+ * changed. A new take starts at normal speed, forwards. */
+enum { CATCH_SPEEDS = 8, CATCH_NORMAL = 5 };   /* 1/4 1/3 1/2 2/3 3/4 1 1.5 2 */
+int   catch_speed(void);               /* which, 0 .. CATCH_SPEEDS - 1 */
+int   catch_speed_step(int dir);       /* 1 changed, 0 already the slowest / fastest (or no take) */
+int   catch_backwards(void);
+void  catch_flip_direction(void);
+float catch_speed_ratio(void);         /* 0.25 .. 2 */
+float catch_speed_now(void);           /* what the tape is doing this moment, below 0 = backwards: for the reels */
+const char *catch_speed_label(void);   /* "1/2X" */
 
 /* 1: the take plays through the rack's effects instead of straight out */
 void catch_set_through(int on);
@@ -47,7 +59,8 @@ int  catch_has_mic(void);
  * (mono, 24-bit). It's written in the background so the screen doesn't stall. */
 int  catch_save(void);                 /* 1 started, 0 no take, 2 already saved, -1 still saving */
 int  catch_saving(void);
-int  catch_take_saved(void);           /* this take is on the card */
+int  catch_take_saved(void);           /* this take, at this speed, is on the card */
+int  catch_take_kept(void);            /* ... at any speed, so clearing it loses no recording */
 const char *catch_save_dir(void);      /* where takes go, for the log and the screen */
 int  catch_just_saved(char *msg, int size);   /* 1 saved (msg: the file name), -1 failed (msg: why); asked once */
 
@@ -65,7 +78,7 @@ int   catch_print_save(void);                  /* DONE: write it; catch_just_sav
 float catch_print_pos(void);                   /* 0..1 through the part between the markers */
 float catch_print_seconds(void);               /* kept so far */
 float catch_print_tail(void);                  /* seconds since the take ended */
-int   catch_print_saved(const char *tag);      /* this take, through these effects, is on the card */
+int   catch_print_saved(const char *tag);      /* this take, at this speed, through these effects, is on the card */
 void  catch_print_feed(float *l, float *r, int n);   /* audio thread: the rack's output */
 
 /* trimming: a start and an end marker on the take (IN and OUT on the screen). Playing and saving use
@@ -76,7 +89,7 @@ int   catch_trim_sel(void);                    /* the marker the D-pad moves: 0 
 void  catch_trim_select(int which);
 int   catch_trim_move(int dir, int held);     /* held: 0 one nudge, then counts up while held; 0 if not now */
 int   catch_trimmed(void);                     /* a marker has been moved in from the edge */
-float catch_trim_seconds(void);                /* the length between them */
+float catch_trim_seconds(void);                /* the length between them, at normal speed */
 
 /* audio thread: 1 while CATCH owns the output; fills l/r with the take or silence */
 int  catch_active(void);

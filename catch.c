@@ -18,7 +18,8 @@
 
 #define FADE 240                       /* 5 ms at 48 kHz: playback starts and stops without a click */
 
-static int rate = 48000, max_frames;
+static int rate = 48000, max_frames;   /* max_frames: the longest take */
+static int raw_frames;                 /* what raw holds: the longest take at the slowest speed, and its echoes */
 static float *raw;                     /* the recording as it comes in, and later the take with its effects: interleaved stereo */
 static float *take;                    /* the kept take: one channel */
 static volatile int raw_n, take_n;
@@ -41,8 +42,10 @@ static SDL_Thread *saver;
 static volatile int saving;
 static volatile int save_result;       /* 1 saved, -1 failed: waiting to be asked */
 static int take_id, saved_id = -1;     /* which take is on the card */
+static unsigned saved_as;              /* at which speeds: a bit for each, see speed_bit */
 static char save_dir[256], save_msg[160];
 static int job_fx, job_n;              /* what the saver writes: the dry take, or job_n frames with effects */
+static int job_speed, job_back;        /* ... and the speed it was at */
 static char take_base[32];             /* this recording's name on the card, "catch_1214_01"; empty until it's saved */
 static void wait_saver(void);
 
@@ -55,7 +58,7 @@ static volatile int print_n;           /* frames kept */
 static int print_wait, print_take_n, print_loud;   /* frames waited / kept when the take ended / up to the last sound */
 static char print_tag[24];
 #define MAX_PRINTED 256                /* every patch, your rack, and plenty of surprises */
-static char printed[MAX_PRINTED][24];  /* the effects printed_id has been saved through */
+static char printed[MAX_PRINTED][48];  /* the effects printed_id has been saved through */
 static int nprinted, printed_id = -1;
 
 /* trimming: the part of the take between the markers, in frames */
@@ -66,11 +69,91 @@ static int trim_sel;                   /* 0 START, 1 END */
 /* playback, on the output thread */
 static volatile int playing;
 static volatile double play_at;        /* frames into the take */
+static volatile int speed = CATCH_NORMAL, back;
+static volatile float tape_v = 1.f;    /* the speed right now, below 0 = backwards: glides to the chosen one */
 static int fade_left, fading_out;
 static volatile int through;           /* the take goes through the rack's effects */
 
 /* CATCH records from the USB adapter's mic jack only. Its level is set on the mic. */
 static double next_look;               /* when to check the adapter is (still) there */
+
+/* ---------- tape speed ---------- */
+
+/* each a musical step from normal: two octaves down, an octave and a fifth, ... an octave up */
+static const struct { float ratio; const char *label, *file; } SPEED[CATCH_SPEEDS] = {
+    { 1.f / 4.f, "1/4X", "quarter" }, { 1.f / 3.f, "1/3X", "third" }, { 1.f / 2.f, "1/2X", "half" }, { 2.f / 3.f, "2/3X", "twothirds" },
+    { 3.f / 4.f, "3/4X", "threequarter" }, { 1.f, "1X", "" }, { 1.5f, "1.5X", "fast" }, { 2.f, "2X", "double" } };
+
+static float target_v(void) { return back ? -SPEED[speed].ratio : SPEED[speed].ratio; }
+static unsigned speed_bit(int sp, int bk) { return 1u << (sp * 2 + (bk ? 1 : 0)); }
+
+/* for a file's name: "_half", "_half_rev", "_rev", or nothing */
+static void speed_file(char *out, int size, int sp, int bk)
+{
+    snprintf(out, (size_t)size, "%s%s%s", SPEED[sp].file[0] ? "_" : "", SPEED[sp].file, bk ? "_rev" : "");
+}
+
+int   catch_speed(void) { return speed; }
+int   catch_backwards(void) { return back; }
+float catch_speed_ratio(void) { return SPEED[speed].ratio; }
+float catch_speed_now(void) { return playing ? tape_v : 0.f; }
+const char *catch_speed_label(void) { return SPEED[speed].label; }
+
+int catch_speed_step(int dir)
+{
+    int to = speed + dir;
+    if (state != CATCH_TAKE || print_state != PRINT_IDLE || to < 0 || to >= CATCH_SPEEDS) return 0;
+    speed = to;
+    return 1;
+}
+
+void catch_flip_direction(void)
+{
+    if (state == CATCH_TAKE && print_state == PRINT_IDLE) back = !back;
+}
+
+/* The take at any spot between its samples, for a tape running at v: a windowed
+ * sinc, so slowing down adds no grit. Faster than normal, what would end up
+ * too high to fit is filtered out first. */
+#define SINC_HALF 16
+#define SINC_RES 256
+static float sinc_tab[SINC_HALF * SINC_RES + 2];
+
+static void sinc_init(void)
+{
+    if (sinc_tab[0] != 0.f) return;
+    for (int i = 0; i < SINC_HALF * SINC_RES; i++) {
+        double x = i / (double)SINC_RES, p = 3.14159265358979 * x;
+        sinc_tab[i] = i ? (float)(sin(p) / p * (0.5 + 0.5 * cos(p / SINC_HALF))) : 1.f;
+    }
+}
+
+static float take_at(double pos, float v)
+{
+    int c = (int)floor(pos);
+    float f = (float)(pos - c), w = fabsf(v) > 1.f ? 1.f / fabsf(v) : 1.f, sum = 0;
+    if (f < 1e-6f && w == 1.f) return c >= 0 && c < take_n ? take[c] : 0.f;
+    int reach = (int)ceilf(SINC_HALF / w);
+    for (int k = c - reach + 1; k <= c + reach; k++) {
+        if (k < 0 || k >= take_n) continue;
+        float x = fabsf((float)(k - c) - f) * w * SINC_RES;
+        int i = (int)x;
+        if (i >= SINC_HALF * SINC_RES) continue;
+        sum += take[k] * (sinc_tab[i] + (sinc_tab[i + 1] - sinc_tab[i]) * (x - (float)i));
+    }
+    return sum * w;
+}
+
+/* the part between two markers, at a speed, into out; how many frames. The
+ * saver's own loop, so it's exactly what playing it sounds like. */
+static int render(float *out, int most, int a, int b, int sp, int bk)
+{
+    double v = SPEED[sp].ratio;
+    int n = (int)((b - a) / v);
+    if (n > most) n = most;
+    for (int i = 0; i < n; i++) out[i] = take_at(bk ? b - 1 - i * v : a + i * v, (float)v);
+    return n;
+}
 
 /* ---------- the mic ---------- */
 
@@ -202,8 +285,10 @@ void catch_open(float r)
     if (is_open) return;
     rate = r > 0 ? (int)r : 48000;
     max_frames = CATCH_MAX_S * rate;
-    if (!raw) raw = malloc((size_t)(max_frames + CATCH_TAIL_S * rate) * 2 * sizeof(float));
+    raw_frames = (int)((float)max_frames / SPEED[0].ratio) + CATCH_TAIL_S * rate;
+    if (!raw) raw = malloc((size_t)raw_frames * 2 * sizeof(float));   /* about 100 MB, but only what's used is really taken */
     if (!take) take = malloc((size_t)max_frames * sizeof(float));
+    sinc_init();
     if (!raw || !take) { state = CATCH_NOMIC; snprintf(err, sizeof(err), "NOT ENOUGH MEMORY"); return; }
     audio_hold_input(1);               /* SKIFF's live input lets go: it may be this same mic */
     storing = 0;
@@ -291,7 +376,8 @@ static void keep_take(void)
     }
     npeaks = np;
     take_n = n;
-    trim_a = 0; trim_b = n; trim_sel = 0;   /* a new take starts untrimmed */
+    trim_a = 0; trim_b = n; trim_sel = 0;   /* a new take starts untrimmed, at normal speed */
+    speed = CATCH_NORMAL; back = 0;
     take_id++;                         /* a new take: not on the card yet */
     nlog("catch: take %.1f s, %s", n / (double)rate, note);
 }
@@ -322,6 +408,7 @@ void catch_clear(void)
     play_at = 0;
     take_n = 0;
     trim_a = trim_b = 0; trim_sel = 0;
+    speed = CATCH_NORMAL; back = 0;
     audio_unlock();
     raw_n = 0; npeaks = 0;
     take_base[0] = 0;
@@ -448,6 +535,14 @@ static int taken(const char *name)
     return access(path, F_OK) == 0;
 }
 
+/* what a save with effects is remembered by: the speed and the effects */
+static void print_key(char *out, int size, const char *tag, int sp, int bk)
+{
+    char sf[24];
+    speed_file(sf, sizeof(sf), sp, bk);
+    snprintf(out, (size_t)size, "%s_%s", sf, tag);
+}
+
 static int was_printed(const char *tag)
 {
     for (int i = 0; i < nprinted; i++) if (!strcmp(printed[i], tag)) return 1;
@@ -457,38 +552,51 @@ static int was_printed(const char *tag)
 static void note_printed(int id)
 {
     if (printed_id != id) { printed_id = id; nprinted = 0; }   /* another take, or other markers */
-    if (nprinted < MAX_PRINTED && !was_printed(print_tag)) snprintf(printed[nprinted++], sizeof(printed[0]), "%s", print_tag);
+    char key[48];
+    print_key(key, sizeof(key), print_tag, job_speed, job_back);
+    if (nprinted < MAX_PRINTED && !was_printed(key)) snprintf(printed[nprinted++], sizeof(printed[0]), "%s", key);
 }
 
 static int save_thread(void *ud)
 {
     (void)ud;
     int id = take_id, result = -1;
-    int a = trim_a, n = job_fx ? job_n : trim_b - trim_a;   /* just the part between the markers */
+    const float *x = raw;
+    int n = job_n;
+    if (!job_fx) {                     /* just the part between the markers */
+        x = take + trim_a;
+        n = trim_b - trim_a;
+        if (job_speed != CATCH_NORMAL || job_back) { n = render(raw, raw_frames, trim_a, trim_b, job_speed, job_back); x = raw; }
+    }
     find_save_dir();
     if (mkdir(save_dir, 0777) != 0 && errno != EEXIST) {
         snprintf(save_msg, sizeof(save_msg), "CAN'T MAKE THE CATCH FOLDER (%s)", strerror(errno));
     } else {
-        char base[32], name[64], path[400];
+        char base[32], sf[24], name[112], path[400];
+        speed_file(sf, sizeof(sf), job_speed, job_back);
         snprintf(base, sizeof(base), "%s", take_base);
         if (!base[0]) new_base(base, sizeof(base));
         if (job_fx) {
-            snprintf(name, sizeof(name), "%s_%s.wav", base, print_tag);
-            for (int k = 2; taken(name) && k < 1000; k++) snprintf(name, sizeof(name), "%s_%s_%d.wav", base, print_tag, k);
+            snprintf(name, sizeof(name), "%s%s_%s.wav", base, sf, print_tag);
+            for (int k = 2; taken(name) && k < 1000; k++) snprintf(name, sizeof(name), "%s%s_%s_%d.wav", base, sf, print_tag, k);
         } else {
-            snprintf(name, sizeof(name), "%s.wav", base);
+            snprintf(name, sizeof(name), "%s%s.wav", base, sf);
             if (taken(name)) {         /* saved before with other markers: a new sample, a new number */
                 new_base(base, sizeof(base));
-                snprintf(name, sizeof(name), "%s.wav", base);
+                snprintf(name, sizeof(name), "%s%s.wav", base, sf);
             }
         }
         snprintf(path, sizeof(path), "%s/%s", save_dir, name);
         if (taken(name)) snprintf(save_msg, sizeof(save_msg), "TOO MANY SAVES OF THIS TAKE");   /* never over another file */
-        else if (write_wav(path, job_fx ? raw : take + a, n, job_fx ? 2 : 1, rate)) {
+        else if (write_wav(path, x, n, job_fx ? 2 : 1, rate)) {
             snprintf(save_msg, sizeof(save_msg), "%s", name);
             snprintf(take_base, sizeof(take_base), "%s", base);
             if (job_fx) note_printed(id);
-            else saved_id = id;
+            else {
+                if (saved_id != id) saved_as = 0;
+                saved_id = id;
+                saved_as |= speed_bit(job_speed, job_back);
+            }
             result = 1;
             nlog("catch: saved %s (%.1f s)", path, n / (double)rate);
         }
@@ -508,6 +616,7 @@ static void start_saver(int fx)
 {
     wait_saver();
     job_fx = fx;
+    job_speed = speed; job_back = back;
     saving = 1;
     save_result = 0;
     saver = SDL_CreateThread(save_thread, "catch-save", NULL);
@@ -518,13 +627,14 @@ int catch_save(void)
 {
     if (state != CATCH_TAKE || take_n <= 0) return 0;
     if (saving || print_state != PRINT_IDLE) return -1;
-    if (saved_id == take_id) return 2;
+    if (catch_take_saved()) return 2;
     start_saver(0);
     return 1;
 }
 
 int catch_saving(void) { return __atomic_load_n(&saving, __ATOMIC_ACQUIRE); }
-int catch_take_saved(void) { return take_n > 0 && saved_id == take_id; }
+int catch_take_kept(void) { return take_n > 0 && saved_id == take_id; }
+int catch_take_saved(void) { return catch_take_kept() && (saved_as & speed_bit(speed, back)); }
 
 int catch_just_saved(char *msg, int size)
 {
@@ -546,7 +656,8 @@ int catch_print_start(const char *tag)
     snprintf(print_tag, sizeof(print_tag), "%s", tag);
     audio_lock();
     playing = 0; fading_out = 0;
-    play_at = trim_a;
+    tape_v = target_v();
+    play_at = back ? trim_b - 1 : trim_a;
     print_n = print_wait = print_take_n = print_loud = 0;
     print_state = PRINT_WAIT;
     audio_unlock();
@@ -556,13 +667,19 @@ int catch_print_start(const char *tag)
 int catch_print_state(void) { return __atomic_load_n(&print_state, __ATOMIC_ACQUIRE); }
 float catch_print_seconds(void) { return (float)print_n / (float)rate; }
 float catch_print_tail(void) { return print_state >= PRINT_TAIL ? (float)(print_n - print_take_n) / (float)rate : 0.f; }
-int catch_print_saved(const char *tag) { return take_n > 0 && !catch_saving() && printed_id == take_id && was_printed(tag); }
+int catch_print_saved(const char *tag)
+{
+    char key[48];
+    print_key(key, sizeof(key), tag, speed, back);
+    return take_n > 0 && !catch_saving() && printed_id == take_id && was_printed(key);
+}
 
 float catch_print_pos(void)
 {
     if (print_state >= PRINT_TAIL) return 1.f;
     if (print_state != PRINT_TAKE || trim_b <= trim_a) return 0.f;
-    return (float)((play_at - trim_a) / (trim_b - trim_a));
+    float p = (float)((play_at - trim_a) / (trim_b - trim_a));
+    return back ? 1.f - p : p;
 }
 
 void catch_print_cancel(void)
@@ -597,7 +714,7 @@ void catch_print_feed(float *l, float *r, int n)
     if (st == PRINT_DONE) { memset(l, 0, (size_t)n * sizeof(float)); memset(r, 0, (size_t)n * sizeof(float)); return; }
     if (st != PRINT_TAKE && st != PRINT_TAIL) return;
     if (st == PRINT_TAKE && !playing) { st = print_state = PRINT_TAIL; print_take_n = print_n + n; }
-    int at = print_n, most = max_frames + CATCH_TAIL_S * rate;
+    int at = print_n, most = raw_frames;
     int end = st == PRINT_TAIL ? print_take_n + CATCH_TAIL_S * rate : most, full = 0;
     if (end > most) end = most;
     for (int i = 0; i < n; i++) {
@@ -648,7 +765,8 @@ int catch_trim_move(int dir, int held)
     if (a == trim_a && b == trim_b) return 1;   /* already at the edge */
     audio_lock();
     trim_a = a; trim_b = b;
-    if (playing && play_at < a) play_at = a;   /* playing stays inside the markers */
+    if (playing && !back && play_at < a) play_at = a;   /* playing stays inside the markers */
+    if (playing && back && play_at > b - 1) play_at = b - 1;
     audio_unlock();
     take_id++;                         /* a different sample now: not on the card as it is */
     return 1;
@@ -656,12 +774,20 @@ int catch_trim_move(int dir, int held)
 
 /* ---------- playback ---------- */
 
+/* from the top (the end, if it runs backwards), already at speed. Audio locked, or on its thread. */
+static void roll(void)
+{
+    tape_v = target_v();
+    play_at = back ? trim_b - 1 : trim_a;
+    playing = 1; fading_out = 0; fade_left = FADE;
+}
+
 void catch_play_toggle(void)
 {
     if (state != CATCH_TAKE || take_n <= 0 || print_state != PRINT_IDLE) return;
     audio_lock();
     if (playing && !fading_out) { fading_out = 1; fade_left = FADE; }
-    else { play_at = trim_a; playing = 1; fading_out = 0; fade_left = FADE; }
+    else roll();
     audio_unlock();
 }
 
@@ -676,7 +802,7 @@ void catch_play_start(void)
 {
     if (state != CATCH_TAKE || take_n <= 0 || print_state != PRINT_IDLE) return;
     audio_lock();
-    play_at = trim_a; playing = 1; fading_out = 0; fade_left = FADE;
+    roll();
     audio_unlock();
 }
 
@@ -697,24 +823,39 @@ void catch_fill(float *l, float *r, int n)
         /* a moment for the levels to settle, and for what WARP was still doing to
          * the last sound to go (a warp that's held stays, so don't wait for ever) */
         if (print_wait >= rate / 4 && (!warp_busy() || print_wait >= rate * 3 / 2)) {
-            play_at = trim_a; playing = 1; fading_out = 0; fade_left = FADE;
+            roll();
             print_state = PRINT_TAKE;
         } else print_wait += n;
     }
     if (playing) {
-        int pos = (int)play_at, end = trim_b;
+        double pos = play_at;
+        int a = trim_a, b = trim_b;
+        float v = tape_v, want = target_v(), glide = 1.f / (0.07f * (float)rate);
         for (; i < n; i++) {
-            if (pos >= end) { playing = 0; break; }
+            if (v != want) {               /* a hand on the reel: it slides there, through a standstill if it turns round */
+                v += (want - v) * glide;
+                if (fabsf(want - v) < 0.0005f) v = want;
+            }
+            float left = v < 0.f ? (float)(pos - (a - 1)) : (float)(b - pos);   /* to the marker ahead */
+            if (left <= 0.f) {
+                if (v * want > 0.f || fading_out) { playing = 0; fading_out = 0; break; }
+                v = 0.f;                   /* at the edge, but already turning round: go back in from here */
+                pos = want < 0.f ? b - 1 : a;
+                fade_left = FADE;
+                left = (float)(b - a);
+            }
             float g = 1.f;
             if (fade_left > 0) {
                 g = fading_out ? (float)fade_left / FADE : 1.f - (float)fade_left / FADE;
                 if (--fade_left == 0 && fading_out) { playing = 0; fading_out = 0; l[i] = r[i] = 0; i++; break; }
             }
-            int tail = end - pos;              /* the OUT marker fades too */
-            if (tail < FADE) g *= (float)tail / FADE;
-            l[i] = r[i] = take[pos++] * g;
+            float tail = FADE * fabsf(v);  /* the far marker fades too */
+            if (left < tail) g *= left / tail;
+            l[i] = r[i] = take_at(pos, v) * g;
+            pos += v;
         }
         play_at = pos;
+        tape_v = v;
     }
     for (; i < n; i++) l[i] = r[i] = 0.f;
 }

@@ -112,6 +112,7 @@ Right stick        WARP, like a Kaoss pad over the whole sound:
                    speeds it up, up smears it into a wash, down darkens it.
                    Let go and it glides back to normal.
 Click either stick hold the warp where it is; click again to let go
+                   (a frozen STUTTER or SCRUB lasts as long as you hold it)
 While you warp, a small pad at the top right shows the stick and the speed.
 
 VISUAL
@@ -327,6 +328,8 @@ input rests.
   A           record; A again stops (up to 60 seconds)
   A           after recording: play the take / stop
   Y           after recording: flip the tape
+  L2 / R2     after recording: tape speed, slower / faster
+  L1          after recording: backwards / forwards
   Start       save what you're looking at
   X           clear the take, ready for a new one: A records it (if this
               one isn't saved dry, press X twice)
@@ -371,6 +374,18 @@ catch_1214_01.wav (December 14, the first of the day). Nothing is ever saved
 over. The screen shows SAVED (green) once it's on the card. To bring takes
 to an iPad or computer: turn the Brick off first, then take out the card
 and open the CATCH folder in Files.
+
+TAPE SPEED
+L2 and R2 slow the take down or speed it up, and the pitch goes with it like
+real tape: 1/4, 1/3, 1/2, 2/3, 3/4, normal, 1.5 and 2 times. Each step is a
+musical one; half speed is exactly an octave down. L1 runs it backwards. If
+the take is playing it glides to the new speed, like a hand on the reel, and
+the reels follow. It works on both sides, so the effects get the slowed
+sound. The length at the top is how long it will be once saved: 10 seconds at
+1/4 is 40. Start saves it at that speed, with the speed in the name, like
+catch_1214_01_half.wav or catch_1214_01_half_rev_fx07.wav. Each speed saves
+as its own file and the take itself never changes. X only warns if the take
+hasn't been saved dry at any speed. A new take starts at normal speed.
 
 EFFECTS ON A TAKE
 Y flips to side 2 and plays the take through your rack; Left / Right tries

@@ -25,7 +25,7 @@
 #include "mictest.h"
 #include "catch.h"
 
-#define VERSION "3.14.1"
+#define VERSION "3.15.0"
 
 enum { B_UP, B_DOWN, B_LEFT, B_RIGHT, B_A, B_B, B_X, B_Y,
        B_L1, B_R1, B_L2, B_R2, B_START, B_SELECT, B_MENU, B_COUNT };
@@ -44,13 +44,14 @@ static int stick_dir = -1;                              /* the direction the lef
 static int warp_held;                                   /* latched by clicking the right stick */
 static float warp_x, warp_y;
 static double warp_seen_t = -10;
-static int sticks_seen;
+static int sticks_seen;                                  /* this pad has sticks: the guide mentions them */
 static int stock;                                        /* the stock TrimUI system (Brick Pro) */
 /* gesture loop: hold the left stick click while moving the right stick, let go, and it repeats */
 #define GEST_MAX 300
 static float gest_x[GEST_MAX], gest_y[GEST_MAX];
-static int gest_n, gest_i, gest_rec, gest_play, l3_down;
-static double l3_t;                                  /* this pad has sticks: the guide mentions them */
+static int gest_n, gest_i, gest_rec, gest_play;
+static int l3_down;                                      /* 2: its gesture is already looping, so letting go does nothing more */
+static double l3_t;
 
 /* A pad SDL doesn't know (the stock TrimUI system): taught once by the button
  * setup, kept in pad.cfg. Each control is a button, a hat direction or an axis. */
@@ -813,7 +814,7 @@ static void catch_press(int b, double now)
     case B_X:
         if (st != CATCH_TAKE) break;
         if (catch_saving()) { over_armed = -1; say("STILL SAVING..."); break; }
-        if (!catch_take_saved() && (over_armed < 0 || now - over_armed > 4.0)) {
+        if (!catch_take_kept() && (over_armed < 0 || now - over_armed > 4.0)) {
             over_armed = now;
             say(catch_through() ? "DRY NOT SAVED! X AGAIN TO LOSE IT" : "NOT SAVED! X AGAIN TO LOSE IT");
             break;
@@ -860,6 +861,19 @@ static void catch_press(int b, double now)
         aud_off();
         if (was_playing) catch_play_start();   /* keeps going, dry: an easy before / after */
         break; }
+    case B_L2: case B_R2: {            /* tape speed, on both sides */
+        if (st != CATCH_TAKE) break;
+        static const char *HOW[CATCH_SPEEDS] = { "TWO OCTAVES DOWN", "AN OCTAVE AND A FIFTH DOWN", "AN OCTAVE DOWN", "A FIFTH DOWN",
+                                                 "A FOURTH DOWN", "NORMAL SPEED", "A FIFTH UP", "AN OCTAVE UP" };
+        if (!catch_speed_step(b == B_L2 ? -1 : 1)) { say(b == B_L2 ? "THAT'S THE SLOWEST" : "THAT'S THE FASTEST"); break; }
+        if (catch_speed() == CATCH_NORMAL) say("NORMAL SPEED");
+        else say("%s: %s", catch_speed_label(), HOW[catch_speed()]);
+        break; }
+    case B_L1:                         /* turn the tape round */
+        if (st != CATCH_TAKE) break;
+        catch_flip_direction();
+        say(catch_backwards() ? "BACKWARDS" : "FORWARDS");
+        break;
     case B_B: case B_R1: leave_catch(M_CHAIN); break;   /* R1: the tab to the right, the rack */
     }
 }
@@ -1203,7 +1217,9 @@ static void stick_click(int left, int down, double now)
 {
     if (left) {
         if (down) { l3_down = 1; l3_t = now; return; }
+        int was = l3_down;
         l3_down = 0;
+        if (was == 2) return;
         if (gest_rec) {   /* finished recording a gesture */
             gest_rec = 0;
             if (gest_n > 6) { gest_play = 1; gest_i = 0; say("GESTURE LOOPING - CLICK A STICK TO STOP"); }
@@ -1229,14 +1245,18 @@ static float warp_tick(double now)
 {
     float wx = deadzone(stick_rx), wy = -deadzone(stick_ry);   /* up = wash, down = dark */
     /* hold the left stick click a moment: record the right stick's movement */
-    if (l3_down && !gest_rec && now - l3_t > 0.35) { gest_rec = 1; gest_n = 0; gest_play = 0; warp_held = 0; say("RECORDING A GESTURE - MOVE THE RIGHT STICK"); }
-    if (gest_rec && gest_n < GEST_MAX) { gest_x[gest_n] = wx; gest_y[gest_n] = wy; gest_n++; }
+    if (l3_down == 1 && !gest_rec && !held[B_SELECT] && now - l3_t > 0.35) { gest_rec = 1; gest_n = 0; gest_play = 0; warp_held = 0; say("RECORDING A GESTURE - MOVE THE RIGHT STICK"); }
+    if (gest_rec) {
+        gest_x[gest_n] = wx; gest_y[gest_n] = wy;
+        if (++gest_n == GEST_MAX) { gest_rec = 0; gest_play = 1; gest_i = 0; l3_down = 2; say("THAT'S THE LONGEST GESTURE - LOOPING IT"); }
+    }
     if (gest_play && gest_n > 0) { wx = gest_x[gest_i]; wy = gest_y[gest_i]; gest_i = (gest_i + 1) % gest_n; }
     if (fabsf(stick_rx) > 0.3f || fabsf(stick_ry) > 0.3f || fabsf(stick_lx) > 0.3f || fabsf(stick_ly) > 0.3f) sticks_seen = 1;
     if (fabsf(wx) > 0.01f || fabsf(wy) > 0.01f) last_input_t = now;
     if (!warp_held || gest_play) { warp_x = wx; warp_y = wy; }
     warp_set(warp_x, warp_y);
     if (warp_held || gest_play || gest_rec || fabsf(warp_x) > 0.02f || fabsf(warp_y) > 0.02f || warp_busy()) warp_seen_t = now;
+    if (mode == M_CATCH && !catch_through()) return 0.f;   /* the dry side goes around WARP, so its pad stays away */
     double age = now - warp_seen_t;
     return age < 0.4 ? 1.f : age < 0.9 ? (float)((0.9 - age) / 0.5) : 0.f;
 }
@@ -1754,7 +1774,12 @@ int main(int argc, char **argv)
             catch_trim(&c.trim_a, &c.trim_b);
             c.trim_sel = catch_trim_sel();
             c.trimmed = catch_trimmed();
-            c.trim_s = catch_trim_seconds();
+            c.trim_s = catch_trim_seconds() / catch_speed_ratio();   /* as long as it will be when saved */
+            c.take_s /= catch_speed_ratio();
+            c.speed = catch_speed_label();
+            c.normal = catch_speed() == CATCH_NORMAL;
+            c.back = catch_backwards();
+            c.tape_v = catch_speed_now();
             c.toast = toast;
             c.toast_a = ui.toast_a;
             c.brightness = brightness;
