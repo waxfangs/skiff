@@ -328,8 +328,9 @@ input rests.
   A           after recording: play the take / stop
   Y           after recording: flip the tape
   Start       save what you're looking at
-  X           new take (if this one isn't saved dry, press X twice)
-  R1 or B     back to the rack (the take is kept until you record again)
+  X           clear the take, ready for a new one: A records it (if this
+              one isn't saved dry, press X twice)
+  R1 or B     back to the rack (the take is kept until you clear it)
 After recording, the take is a tape with two sides:
   SIDE 1 (blue) is the take as you recorded it, DRY.
     Up / Down   choose the IN or OUT marker
@@ -382,7 +383,7 @@ when you return. ECHOES RINGING means the take has ended but its echoes
 haven't. Each play starts the effects fresh. Your own rack is put back when
 you leave CATCH (unless a surprise took its place, see below). To keep working on a patch you liked, note its number and
 load it in the rack. The X button of an effect (FREEZE, LOOP...) can't be
-pressed in CATCH, where X means a new take.
+pressed in CATCH, where X clears the take.
 
 SURPRISES ON A TAKE
 On side 2, Up rolls a random chain, the same kind as Surprise me in the patch

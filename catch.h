@@ -22,6 +22,7 @@ void catch_poll(double now);           /* main loop, while CATCH is open */
 int  catch_state(void);
 void catch_record(void);               /* READY or TAKE: start a new take */
 void catch_stop(void);                 /* REC: stop and keep it */
+void catch_clear(void);                /* TAKE: let it go; back to READY (or NOMIC), nothing records */
 void catch_play_toggle(void);
 void catch_play_start(void);            /* from the IN marker, even if already playing */
 void catch_fade_out(void);              /* stop with a 5 ms fade */

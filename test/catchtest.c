@@ -120,6 +120,38 @@ int main(void)
     print("rack", &pk, 0);
     check("silence isn't saved", catch_just_saved(msg, sizeof(msg)) == -1);
 
+    /* clearing a take: nothing is left, nothing records, and the next one is new */
+    static float cl[512], cr[512];
+    int had = take_id;
+    fake_take(1.f);
+    catch_save();
+    catch_just_saved(msg, sizeof(msg));
+    check("a take that's saved and playing", catch_take_saved() && (catch_play_start(), catch_playing()));
+    mic = 1;                           /* as if the adapter were in */
+    catch_clear();
+    check("cleared: READY, not recording", catch_state() == CATCH_READY && !storing);
+    int np;
+    catch_peaks(&np);
+    check("no take, no waveform, not playing", catch_take_seconds() == 0.f && np == 0 && !catch_playing() && !catch_take_saved());
+    float loud = 0;
+    cl[0] = cr[0] = 1;
+    catch_fill(cl, cr, 512);
+    for (int i = 0; i < 512; i++) loud = fmaxf(loud, fmaxf(fabsf(cl[i]), fabsf(cr[i])));
+    check("silent", loud == 0.f);
+    check("nothing to save or play", catch_save() == 0 && catch_print_start("rack") == 0 && (catch_play_toggle(), !catch_playing()));
+    catch_record();
+    check("then A records", catch_state() == CATCH_REC && storing);
+    catch_clear();
+    check("clearing does nothing while recording", catch_state() == CATCH_REC && storing);
+    storing = 0;
+    fake_take(1.f);
+    check("the next take isn't saved yet, and starts untrimmed", take_id > had + 1 && !catch_take_saved() && !catch_trimmed());
+    mic = 0;
+    catch_clear();
+    check("cleared without the adapter: NO MIC YET", catch_state() == CATCH_NOMIC && catch_take_seconds() == 0.f);
+    catch_record();
+    check("and A can't record", catch_state() == CATCH_NOMIC && !storing);
+
     /* every preset: it ends, isn't silent, doesn't clip, and finishes quietly */
     int bad = 0, capped = 0, done = 0;
     float longest = 0;

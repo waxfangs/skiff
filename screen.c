@@ -1047,8 +1047,8 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
             else snprintf(t, sizeof(t), "SAVES DRY");
             catch_line(c, "START", t, side);
         }
-        keys = wet ? "A PLAY   " G_LEFT G_RIGHT " PATCH   " G_UP G_DOWN " SURPRISE   Y FLIP TO DRY   X NEW"
-                   : "A PLAY   " G_LEFT G_RIGHT " TRIM   " G_UP G_DOWN " IN / OUT   Y FLIP TO EFFECTS   X NEW";
+        keys = wet ? "A PLAY   " G_LEFT G_RIGHT " PATCH   " G_UP G_DOWN " SURPRISE   Y FLIP TO DRY   X CLEAR"
+                   : "A PLAY   " G_LEFT G_RIGHT " TRIM   " G_UP G_DOWN " IN / OUT   Y FLIP TO EFFECTS   X CLEAR";
     } else if (c->level >= 0.99f && c->state != CATCH_NOMIC) {
         catch_line(c, NULL, "TOO LOUD - MOVE THE MIC BACK", RED);
         keys = rec ? "A STOP" : "A RECORD";

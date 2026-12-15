@@ -25,7 +25,7 @@
 #include "mictest.h"
 #include "catch.h"
 
-#define VERSION "3.14.0"
+#define VERSION "3.14.1"
 
 enum { B_UP, B_DOWN, B_LEFT, B_RIGHT, B_A, B_B, B_X, B_Y,
        B_L1, B_R1, B_L2, B_R2, B_START, B_SELECT, B_MENU, B_COUNT };
@@ -791,7 +791,7 @@ static void leave_catch(int to)
 static void catch_press(int b, double now)
 {
     int st = catch_state();
-    static double over_armed = -1;     /* X once on a take that isn't saved: X again records over it */
+    static double over_armed = -1;     /* X once on a take that isn't saved: X again clears it */
     if (b != B_X) over_armed = -1;
     if (catch_print_state() != PRINT_IDLE) {
         /* any button calls it off, except the D-pad (the left stick is one too, and
@@ -812,15 +812,18 @@ static void catch_press(int b, double now)
         break;
     case B_X:
         if (st != CATCH_TAKE) break;
-        if (!catch_has_mic()) { say("PLUG IN THE ADAPTER AND MIC TO RECORD"); break; }
+        if (catch_saving()) { over_armed = -1; say("STILL SAVING..."); break; }
         if (!catch_take_saved() && (over_armed < 0 || now - over_armed > 4.0)) {
             over_armed = now;
             say(catch_through() ? "DRY NOT SAVED! X AGAIN TO LOSE IT" : "NOT SAVED! X AGAIN TO LOSE IT");
             break;
         }
         over_armed = -1;
-        aud_off();                     /* nothing may sound while recording */
-        catch_record();
+        rep_btn = -1;
+        toast_t = 0;
+        if (catch_through()) aud_off();   /* back to side 1; the rack keeps its surprise */
+        else aud_quiet();
+        catch_clear();                 /* A records the next one */
         break;
     case B_START: {
         if (catch_through()) { aud_print(now); break; }

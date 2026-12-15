@@ -312,6 +312,24 @@ void catch_stop(void)
     catch_play_toggle();               /* hear it straight away */
 }
 
+void catch_clear(void)
+{
+    if (state != CATCH_TAKE) return;
+    catch_print_cancel();
+    wait_saver();                      /* a file being written is finished first */
+    audio_lock();
+    playing = 0; fading_out = 0;
+    play_at = 0;
+    take_n = 0;
+    trim_a = trim_b = 0; trim_sel = 0;
+    audio_unlock();
+    raw_n = 0; npeaks = 0;
+    take_base[0] = 0;
+    if (mic) state = CATCH_READY;
+    else { state = CATCH_NOMIC; snprintf(err, sizeof(err), "NO ADAPTER FOUND"); }   /* catch_poll makes it READY once it's back */
+    nlog("catch: take cleared");
+}
+
 void catch_poll(double now)
 {
     if (state == CATCH_REC && raw_n >= max_frames) { filled_note = 1; catch_stop(); }
