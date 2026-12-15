@@ -950,7 +950,7 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
     faceplate(x, y, w, h, &st);
     dr_blend(x + 1, y + 3, w - 2, 14, col(22, 22, 24), 1.f);
     dr_blend(x + 1, y, w - 2, 3, st.accent, 0.9f);
-    dr_text_c(SCR_W / 2, y + 7, wet ? "SIDE 2 - EFFECTS" : take ? "SIDE 1 - DRY" : "TAPE RECORDER", 1, col(240, 240, 240), 1.f);
+    dr_text_c(SCR_W / 2, y + 7, wet ? c->surprise ? "SIDE 2 - SURPRISE!" : "SIDE 2 - EFFECTS" : take ? "SIDE 1 - DRY" : "TAPE RECORDER", 1, col(240, 240, 240), 1.f);
     for (int k = 0; k < 4; k++) { screw((float)(x + 7 + k * 156), CASE_TOP + 6.f); screw((float)(x + 7 + k * 156), RAIL_B + 6.f); }
 
     /* the reels: the tape winds from left to right, the minute while recording, the take while it plays */
@@ -1047,7 +1047,7 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
             else snprintf(t, sizeof(t), "SAVES DRY");
             catch_line(c, "START", t, side);
         }
-        keys = wet ? "A PLAY   " G_LEFT G_RIGHT " PATCH   Y FLIP TO DRY   X NEW"
+        keys = wet ? "A PLAY   " G_LEFT G_RIGHT " PATCH   " G_UP G_DOWN " SURPRISE   Y FLIP TO DRY   X NEW"
                    : "A PLAY   " G_LEFT G_RIGHT " TRIM   " G_UP G_DOWN " IN / OUT   Y FLIP TO EFFECTS   X NEW";
     } else if (c->level >= 0.99f && c->state != CATCH_NOMIC) {
         catch_line(c, NULL, "TOO LOUD - MOVE THE MIC BACK", RED);

@@ -336,6 +336,8 @@ After recording, the take is a tape with two sides:
     Left/Right  slide that marker (hold to go faster)
   SIDE 2 (violet) is the same take through EFFECTS.
     Left/Right  previous / next patch (hold to keep going)
+    Up          a surprise: a random chain (again for another)
+    Down        back to the one before
 The side you're looking at is the one you hear and the one Start saves: the
 big line at the bottom says which. If the take is playing when you flip back
 to side 1, it carries on dry, so you can compare the two.
@@ -378,9 +380,19 @@ If your rack has nothing switched on, it starts with the next patch instead.
 Trimming is done on side 1: flip back with Y, and your patch is still there
 when you return. ECHOES RINGING means the take has ended but its echoes
 haven't. Each play starts the effects fresh. Your own rack is put back when
-you leave CATCH. To keep working on a patch you liked, note its number and
+you leave CATCH (unless a surprise took its place, see below). To keep working on a patch you liked, note its number and
 load it in the rack. The X button of an effect (FREEZE, LOOP...) can't be
 pressed in CATCH, where X means a new take.
+
+SURPRISES ON A TAKE
+On side 2, Up rolls a random chain, the same kind as Surprise me in the patch
+list, and plays the take through it. Down goes back one, in case you rolled
+past a good one; Up then goes forward again before rolling anything new.
+Start saves the sample with the surprise's name on the end of the file name.
+A surprise takes your rack's place: when you leave CATCH, the last one you
+were on is in the RACK, marked NEW. To keep it as a patch, hold Select and
+press X, choose a slot and press Y. To get your own rack back instead, press
+Down until YOUR RACK shows before you leave CATCH.
 
 SAVING WITH EFFECTS
 On side 2, Start plays the take once, from IN to OUT, and records
@@ -391,6 +403,7 @@ last 3. It saves a stereo WAV (24-bit, 48 kHz) beside the dry one:
   catch_1215_01.wav        the dry take
   catch_1215_01_fx07.wav   the same take through patch 07
   catch_1215_01_rack.wav   the same take through your own rack
+  catch_1215_01_amber_lantern.wav   through a surprise called AMBER LANTERN
 The dry take isn't changed, and you can save it through as many patches as you
 like. The same patch twice becomes ..._fx07_2.wav. WARP (the right stick) is
 recorded too, so you can play it while it saves. The volume buttons only

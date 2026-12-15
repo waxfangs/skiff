@@ -54,7 +54,7 @@ int  catch_just_saved(char *msg, int size);   /* 1 saved (msg: the file name), -
  * what comes out is kept, stereo, before the volume. It goes on until the
  * echoes have died away, CATCH_TAIL_S at most (the last 3 s fade). Then the
  * main loop calls catch_print_save, which writes it like any other save.
- * tag names the effects in the file name: "fx07", "rack". The main thread calls
+ * tag names the effects in the file name: "fx07", "rack", "amber_lantern" (a surprise). The main thread calls
  * all of these but catch_print_feed. */
 enum { PRINT_IDLE, PRINT_WAIT, PRINT_TAKE, PRINT_TAIL, PRINT_DONE };
 int   catch_print_start(const char *tag);      /* 1 started, 0 no take, -1 still saving */

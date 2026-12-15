@@ -25,7 +25,7 @@
 #include "mictest.h"
 #include "catch.h"
 
-#define VERSION "3.13.0"
+#define VERSION "3.14.0"
 
 enum { B_UP, B_DOWN, B_LEFT, B_RIGHT, B_A, B_B, B_X, B_Y,
        B_L1, B_R1, B_L2, B_R2, B_START, B_SELECT, B_MENU, B_COUNT };
@@ -594,11 +594,20 @@ static void aud_load(int patch)
 
 static void aud_play(int patch) { aud_load(patch); catch_play_start(); }
 
-/* the effects in a saved file's name: fx07 is patch 07, rack is your own */
+/* the effects in a saved file's name: fx07 is patch 07, rack is your own, and a
+ * surprise goes by its name, the same one the rack shows */
 static const char *aud_tag(void)
 {
-    static char tag[16];
+    static char tag[PATCH_NAME];
     if (aud_patch >= 0) snprintf(tag, sizeof(tag), "fx%02d", aud_patch + 1);
+    else if (scratch && scratch_name[0]) {
+        int i = 0;
+        for (; scratch_name[i] && i < (int)sizeof(tag) - 1; i++) {
+            char ch = scratch_name[i];
+            tag[i] = ch >= 'A' && ch <= 'Z' ? (char)(ch + 32) : (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') ? ch : '_';
+        }
+        tag[i] = 0;
+    }
     else snprintf(tag, sizeof(tag), "rack");
     return tag;
 }
@@ -687,6 +696,68 @@ static void aud_start(void)
     if (!catch_through()) aud_play(aud_patch);
 }
 
+/* Side 2, Up / Down: surprises. A surprise takes your rack's place, so it's there to
+ * save as a patch after leaving CATCH. The chains are kept in a row with your own
+ * rack first: Down steps back through them, all the way to your rack if you like. */
+typedef struct { SlotSpec slot[NSLOTS]; float level; int scratch; char name[PATCH_NAME]; } RackKeep;
+#define MAX_ROLLS 32
+static RackKeep rolls[MAX_ROLLS];
+static int nrolls, roll_at;            /* 0 rolls: none since entering CATCH */
+
+static void aud_take_rack(int at)
+{
+    const RackKeep *k = &rolls[roll_at = at];
+    memcpy(aud_keep, k->slot, sizeof(aud_keep));
+    aud_patch = cur_patch;             /* any patch: aud_keep is your rack now, not what's loaded */
+    patch_level = k->level;
+    scratch = k->scratch;
+    snprintf(scratch_name, sizeof(scratch_name), "%s", k->name);
+    memset(sel_param_of, 0, sizeof(sel_param_of));
+    aud_play(-1);
+    mark_dirty();
+}
+
+static int roll_named(const char *name)
+{
+    for (int i = 0; i < nrolls; i++) if (rolls[i].scratch && !strcmp(rolls[i].name, name)) return 1;
+    return 0;
+}
+
+static void aud_surprise(void)
+{
+    toast_t = 0;
+    if (aud_patch < 0 && roll_at < nrolls - 1) { aud_take_rack(roll_at + 1); return; }   /* you'd stepped back */
+    if (nrolls == 0) {                 /* the first: remember your own rack */
+        RackKeep *k = &rolls[0];
+        aud_rack(k->slot);
+        k->level = patch_level;
+        k->scratch = scratch;
+        snprintf(k->name, sizeof(k->name), "%s", scratch_name);
+        nrolls = 1;
+    }
+    if (nrolls == MAX_ROLLS) {         /* full: the oldest surprise goes, never your rack */
+        memmove(&rolls[1], &rolls[2], (MAX_ROLLS - 2) * sizeof(rolls[0]));
+        nrolls--;
+    }
+    RackKeep *k = &rolls[nrolls];
+    unsigned seed = (unsigned)SDL_GetPerformanceCounter();
+    int tries = 0;                     /* names mark what's saved, so no two alike */
+    do surprise_make(k->slot, &k->level, k->name, sizeof(k->name), seed + 7919u * (unsigned)tries, (float)acfg.rate);
+    while (roll_named(k->name) && ++tries < 5);
+    k->scratch = 1;
+    nrolls++;
+    aud_take_rack(nrolls - 1);
+}
+
+static void aud_surprise_back(void)
+{
+    toast_t = 0;
+    if (nrolls == 0) { say("UP ROLLS A SURPRISE"); return; }
+    if (aud_patch >= 0) aud_take_rack(roll_at);   /* from a patch: back to where you were */
+    else if (roll_at > 0) aud_take_rack(roll_at - 1);
+    else say("THIS IS YOUR OWN RACK");
+}
+
 /* the take has ended but its echoes haven't: asked once per frame, for the screen */
 static int aud_ringing(double now)
 {
@@ -704,6 +775,7 @@ static void enter_catch(void)
     catch_open((float)acfg.rate);
     nlog("catch: takes are saved to %s", catch_save_dir());
     aud_muted = engine_muted();
+    nrolls = roll_at = 0;
     mode = M_CATCH;
 }
 
@@ -711,6 +783,8 @@ static void leave_catch(int to)
 {
     aud_restore();
     catch_close();
+    if (nrolls && roll_at > 0) say("%s IS IN YOUR RACK: SELECT + X, THEN Y SAVES IT", scratch_name);
+    nrolls = roll_at = 0;
     mode = to;
 }
 
@@ -767,8 +841,12 @@ static void catch_press(int b, double now)
         if (!catch_trim_move(b == B_LEFT ? -1 : 1, 0)) { if (catch_saving()) say("STILL SAVING..."); break; }
         start_repeat(b, now);
         break;
-    case B_UP: case B_DOWN:            /* side 1: choose the IN or OUT marker */
-        if (st == CATCH_TAKE && !catch_through()) catch_trim_select(!catch_trim_sel());
+    case B_UP: case B_DOWN:            /* side 1: choose the IN or OUT marker; side 2: a surprise / the one before */
+        if (st != CATCH_TAKE) break;
+        rep_btn = -1;
+        if (!catch_through()) catch_trim_select(!catch_trim_sel());
+        else if (b == B_UP) aud_surprise();
+        else aud_surprise_back();
         break;
     case B_Y: {                        /* flip the tape: side 1 is dry, side 2 goes through the effects */
         if (st != CATCH_TAKE) break;
@@ -1662,9 +1740,11 @@ int main(int argc, char **argv)
             c.ringing = aud_ringing(now);
             char through_name[48] = "YOUR RACK";
             if (aud_patch >= 0) snprintf(through_name, sizeof(through_name), "%02d %s", aud_patch + 1, patch_get(aud_patch)->name);
+            else if (scratch) snprintf(through_name, sizeof(through_name), "%s", scratch_name);
             c.through_name = through_name;
+            c.surprise = aud_patch < 0 && scratch;
             if (aud_patch >= 0) snprintf(c.through_short, sizeof(c.through_short), "%02d", aud_patch + 1);
-            else snprintf(c.through_short, sizeof(c.through_short), "YOUR RACK");
+            else snprintf(c.through_short, sizeof(c.through_short), "%s", scratch ? "SURPRISE" : "YOUR RACK");
             for (int i = 0; i < NSLOTS; i++)
                 if (engine_fx(i) && engine_on(i)) { c.fx[c.nfx] = engine_fx(i); c.fx_lv[c.nfx++] = ui.m.slot[i]; }
             c.saving = catch_saving();

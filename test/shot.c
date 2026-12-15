@@ -173,7 +173,10 @@ int main(void)
         for (int i = 0; i < NSLOTS; i++) { const FxDef *d = fx_find(SIX[i]); if (d) { c.fx_lv[c.nfx] = 0.2f; c.fx[c.nfx++] = d; } }
         c.through_name = "100 NINETEEN LETTERS WW"; SHOT("catch_fx_6");
         c.nfx = 1; c.toast = "DRY NOT SAVED! X AGAIN TO LOSE IT"; c.toast_a = 1; SHOT("catch_fx_1_warning");
-        c.toast_a = 0; c.through = 0; c.nfx = 0;
+        c.toast_a = 0; c.nfx = 4;
+        c.surprise = 1; c.through_name = "AMBER LANTERN"; snprintf(c.through_short, sizeof(c.through_short), "SURPRISE"); SHOT("catch_fx_surprise");
+        c.print = PRINT_TAKE; SHOT("catch_fx_surprise_saving");
+        c.print = PRINT_IDLE; c.surprise = 0; c.through = 0; c.nfx = 0;
         c.state = CATCH_REC; c.rec_s = 23.4f; c.level = 0.25f; SHOT("catch_rec");
         c.level = 1.f; SHOT("catch_loud");
         c.state = CATCH_READY; c.level = 0.02f; c.npeaks = 0; SHOT("catch_ready");

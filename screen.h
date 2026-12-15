@@ -61,8 +61,9 @@ typedef struct {
     int brightness;
     int through;            /* side 2 of the tape: the take plays through the effects */
     int ringing;            /* the take has ended, its echoes are still sounding */
-    const char *through_name;   /* which: your rack, or a patch */
-    char through_short[12];     /* "07" or "YOUR RACK" */
+    const char *through_name;   /* which: your rack, a surprise, or a patch */
+    char through_short[12];     /* "07", "YOUR RACK" or "SURPRISE" */
+    int surprise;               /* it's a surprise */
     const FxDef *fx[NSLOTS];    /* the effects that are on, in order, and how much sound each makes */
     float fx_lv[NSLOTS];
     int nfx;

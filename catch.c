@@ -53,9 +53,9 @@ static void wait_saver(void);
 static volatile int print_state;
 static volatile int print_n;           /* frames kept */
 static int print_wait, print_take_n, print_loud;   /* frames waited / kept when the take ended / up to the last sound */
-static char print_tag[16];
-#define MAX_PRINTED 128                /* every patch, and your rack */
-static char printed[MAX_PRINTED][16];  /* the effects printed_id has been saved through */
+static char print_tag[24];
+#define MAX_PRINTED 256                /* every patch, your rack, and plenty of surprises */
+static char printed[MAX_PRINTED][24];  /* the effects printed_id has been saved through */
 static int nprinted, printed_id = -1;
 
 /* trimming: the part of the take between the markers, in frames */
@@ -400,7 +400,7 @@ static int write_wav(const char *path, const float *x, int n, int ch, int sr)
 }
 
 /* Every recording has a number: catch_MMDD_NN.wav is the dry take, and the same
- * name with _fx07 (a patch) or _rack (your rack) on the end is that take through
+ * name with _fx07 (a patch), _rack (your rack) or a surprise's name on the end is that take through
  * effects, so they sit together in the folder. This is the next number for today. */
 static void new_base(char *out, int size)
 {
