@@ -78,6 +78,11 @@ int main(void)
     screen_draw(fb, &u); save("8-picker", fb);
     u.mode = M_PATCHES; u.patch_sel = 34;
     screen_draw(fb, &u); save("9-patches", fb);
+    patch_store(34, patch_get(0)->slot, "PAPER ATTIC", 0);   /* a preset that's been replaced */
+    screen_draw(fb, &u); save("9-patches-replaced", fb);
+    u.toast = "Y AGAIN REPLACES 35 PAPER ATTIC"; u.toast_a = 1; u.muted = 1;
+    screen_draw(fb, &u); save("9-patches-asks", fb);
+    u.toast_a = 0; u.muted = 0; patch_restore(34);
     u.mode = M_NAME; u.name_title = "SAVE TO 34 (REPLACES SLOW WAH)"; u.name_text = "MISTY HARB"; u.key_row = 1; u.key_col = 4;
     screen_draw(fb, &u); save("11-name", fb);
     u.key_row = 4; u.key_col = 8;
@@ -202,6 +207,13 @@ int main(void)
             c.state = CATCH_REC; c.rec_s = 7.4f; c.peaks = pk; c.npeaks = 620; c.level = 0.25f;
             snprintf(nm + 32, 16, "catch_rec_%s", HOW[k]); { char f[32]; snprintf(f, sizeof(f), "%s", nm + 32); SHOT(f); }
         }
+        /* Select held: the guide for each of the three */
+        c.help = c.sticks = 1;
+        c.state = CATCH_READY; c.through = 1; screen_catch(fb, &c); save("catch_guide_live", fb);
+        c.state = CATCH_TAKE; screen_catch(fb, &c); save("catch_guide_side2", fb);
+        c.through = 0; screen_catch(fb, &c); save("catch_guide_side1", fb);
+        c.help = 0; c.state = CATCH_TAKE; c.toast = "NOT SAVED! SELECT + START AGAIN QUITS"; c.toast_a = 1; SHOT("catch_quit_asks");
+        c.toast_a = 0; c.state = CATCH_REC;
         c.listen = 1; c.through = 0; c.loud = 1; c.level = 1.f; SHOT("catch_rec_loud");
         c.loud = 0; c.npeaks = 0; c.listen = 0; c.gain_db = 0; c.cut = 0;
         c.state = CATCH_NOMIC; c.mic = 0; c.level = 0; SHOT("catch_nomic");

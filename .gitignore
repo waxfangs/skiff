@@ -9,4 +9,5 @@ viewtest
 dist-pi/
 dist-trimui/
 catchtest
+presstest
 warptest

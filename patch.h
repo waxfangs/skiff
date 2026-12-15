@@ -25,6 +25,14 @@ void         patch_store(int i, const SlotSpec spec[NSLOTS], const char *name, f
 void         patch_auto_name(const SlotSpec spec[NSLOTS], char *out, int n);
 void         patch_rename(int i, const char *name);
 int          patch_same(const Patch *p, const SlotSpec spec[NSLOTS]);
+int          patch_first_free(void);         /* the first empty slot from 51 up, then any; -1 if they're all taken */
+const Patch *patch_original(int i);          /* the preset that came in this slot; NULL from 51 up */
+int          patch_is_original(int i);
+/* Bring a slot's own preset back. A patch of yours there moves to the first
+ * empty slot, so nothing is lost. Returns where it went (i if there was nothing
+ * to move), or one of these, and then nothing has changed. */
+enum { RESTORE_NONE = -1, RESTORE_SAME = -2, RESTORE_NO_ROOM = -3 };   /* no preset here / it's already there / no empty slot */
+int          patch_restore(int i);
 /* after upgrading an older patches.txt: where a patch of yours from slots
  * 1-50 went (-1 if it didn't move), and how many moved */
 int          patch_moved(int old);

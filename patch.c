@@ -6,6 +6,7 @@
 #include "dsp.h"
 
 static Patch patches[NPATCHES];
+static Patch fresh_set[NPRESETS];   /* the presets as they come */
 static char file_path[256] = "patches.txt";
 static int file_version;   /* which preset set the file was written with */
 
@@ -666,7 +667,6 @@ void patch_init(const char *path)
     for (int i = 0; i < NPATCHES; i++) moved_to[i] = -1;
     file_version = 0;
 
-    static Patch fresh_set[NPRESETS];
     memset(fresh_set, 0, sizeof(fresh_set));
     target = fresh_set;
     presets();
@@ -725,6 +725,39 @@ void patch_store(int i, const SlotSpec spec[NSLOTS], const char *name, float lev
     memcpy(p->slot, spec, sizeof(p->slot));
     p->level_db = level_db;
     save_file();
+}
+
+int patch_first_free(void)
+{
+    for (int k = 0; k < NPATCHES; k++) {
+        int i = (NPRESETS + k) % NPATCHES;
+        if (!patches[i].used) return i;
+    }
+    return -1;
+}
+
+const Patch *patch_original(int i) { return i >= 0 && i < NPRESETS && fresh_set[i].used ? &fresh_set[i] : NULL; }
+
+int patch_is_original(int i)
+{
+    const Patch *o = patch_original(i);
+    return o && same_patch(&patches[i], o) && fabsf(patches[i].level_db - o->level_db) < 0.06f;   /* the file keeps tenths */
+}
+
+int patch_restore(int i)
+{
+    const Patch *o = patch_original(i);
+    if (!o) return RESTORE_NONE;
+    if (patch_is_original(i)) return RESTORE_SAME;
+    int to = i;
+    if (patches[i].used) {
+        to = patch_first_free();
+        if (to < 0) return RESTORE_NO_ROOM;
+        patches[to] = patches[i];
+    }
+    patches[i] = *o;
+    save_file();
+    return to;
 }
 
 void patch_rename(int i, const char *name)

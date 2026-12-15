@@ -41,12 +41,13 @@ trimui: skiff
 > cp trimui/mictest/launch.sh trimui/mictest/config.json trimui/icon.png dist-trimui/Apps/SKIFFMICTEST/
 > chmod +x dist-trimui/Apps/SKIFFMICTEST/launch.sh dist-trimui/Apps/SKIFF/skiff dist-trimui/Apps/SKIFF/launch.sh dist-trimui/Apps/SKIFFBUTTONS/launch.sh
 
-# PC-only checks: every effect, the chain, and screen images
-test: $(CORE) $(HDR) catch.c test/fxtest.c test/enginetest.c test/catchtest.c test/warptest.c test/stub/SDL.h
+# PC-only checks: every effect, the chain, what the buttons do, and screen images
+test: $(CORE) $(UI) $(HDR) main.c surprise.c catch.c test/fxtest.c test/enginetest.c test/catchtest.c test/warptest.c test/presstest.c test/stub/SDL.h
 > $(CC) $(CFLAGS) -o fxtest test/fxtest.c $(FX) -lm && ./fxtest
 > $(CC) $(CFLAGS) -o enginetest test/enginetest.c $(CORE) -lm && ./enginetest
 > $(CC) $(CFLAGS) -o warptest test/warptest.c dsp.c -lm && ./warptest
 > $(CC) $(CFLAGS) -I. -Itest/stub -o catchtest test/catchtest.c $(CORE) -lm && ./catchtest
+> $(CC) $(CFLAGS) -DSTUB_APP -I. -Itest/stub -o presstest test/presstest.c catch.c surprise.c $(UI) $(CORE) -lm && ./presstest
 
 shots: $(CORE) $(UI) $(HDR) test/shot.c
 > mkdir -p shots && $(CC) $(CFLAGS) -o shot test/shot.c $(UI) $(CORE) -lm && ./shot
@@ -56,6 +57,6 @@ viewtest: view.c draw.c $(HDR) test/viewtest.c
 > mkdir -p shots && $(CC) $(CFLAGS) -o viewtest test/viewtest.c view.c draw.c -lm && ./viewtest shots
 
 clean:
-> rm -rf skiff dist dist-pi dist-trimui fxtest enginetest warptest catchtest shot viewtest shots
+> rm -rf skiff dist dist-pi dist-trimui fxtest enginetest warptest catchtest presstest shot viewtest shots
 
 .PHONY: port pi trimui test shots viewtest clean

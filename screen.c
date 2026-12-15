@@ -605,12 +605,13 @@ static void header(const UiState *u)
 /* the bottom: one line about what's chosen (or a message), one line of buttons */
 static void footer(const UiState *u, const char *desc, const char *keys)
 {
-    if (u->muted) {
+    int said = u->toast && u->toast[0] && u->toast_a > 0;
+    if (u->muted && !said) {            /* a message comes first: it may be asking something */
         const char *m = "MUTED - START TO UNMUTE";
         int w = dr_text_w(m, 1) + 20;
         dr_round(SCR_W / 2 - w / 2, 340, w, 15, 7, AMBER, 0.85f + 0.1f * sinf((float)u->t * 3));
         dr_text_c(SCR_W / 2, 344, m, 1, col(30, 20, 10), 1.f);
-    } else if (u->toast && u->toast[0] && u->toast_a > 0) {
+    } else if (said) {
         dr_text_c(SCR_W / 2, 344, u->toast, 1, WARM, u->toast_a);
     } else if (desc) dr_text_c(SCR_W / 2, 344, desc, 1, SILK, 0.75f);
     if (!keys) return;
@@ -940,6 +941,70 @@ static void catch_line(const CatchUi *c, const char *key, const char *what, Col 
     dr_text(x, 337, what, 2, lc, 1.f);
 }
 
+/* Select held: what the buttons do right now. They change once there's a take, and
+ * again on side 2, so it only shows the ones that count. */
+static void catch_guide(const CatchUi *c)
+{
+    static const char *LIVE[][2] = {
+        { "A", "RECORD, AND A AGAIN TO STOP (60 SECONDS AT MOST)" },
+        { "A A", "TWICE, QUICKLY: KEEP JUST THE LAST 5 SECONDS" },
+        { "Y", "LISTEN ON HEADPHONES: DRY, WITH EFFECTS, OFF" },
+        { G_LEFT " " G_RIGHT, "WITH EFFECTS: PREVIOUS / NEXT PATCH" },
+        { G_UP " " G_DOWN, "WITH EFFECTS: A SURPRISE / THE ONE BEFORE" },
+        { "L2 / R2", "THE MIC'S GAIN" },
+        { "L1", "LOW CUT: OFF, RUMBLE, WIND" },
+        { NULL, NULL } };
+    static const char *SIDE1[][2] = {
+        { "A", "PLAY / STOP" },
+        { G_UP " " G_DOWN, "CHOOSE THE IN OR OUT MARKER" },
+        { G_LEFT " " G_RIGHT, "SLIDE IT (HOLD TO GO FASTER)" },
+        { "L2 / R2", "TAPE SPEED: SLOWER / FASTER" },
+        { "L1", "BACKWARDS / FORWARDS" },
+        { "START", "SAVE IT DRY" },
+        { "Y", "FLIP TO SIDE 2: EFFECTS" },
+        { "X", "CLEAR IT, READY FOR A NEW ONE" },
+        { NULL, NULL } };
+    static const char *SIDE2[][2] = {
+        { "A", "PLAY / STOP" },
+        { G_LEFT " " G_RIGHT, "PREVIOUS / NEXT PATCH" },
+        { G_UP " " G_DOWN, "A SURPRISE / THE ONE BEFORE" },
+        { "L2 / R2", "TAPE SPEED: SLOWER / FASTER" },
+        { "L1", "BACKWARDS / FORWARDS" },
+        { "START", "SAVE IT WITH THESE EFFECTS (PLAYS IT ONCE)" },
+        { "Y", "FLIP TO SIDE 1: DRY, AND TRIMMING" },
+        { "X", "CLEAR IT, READY FOR A NEW ONE" },
+        { NULL, NULL } };
+    static const char *ALWAYS[][2] = {
+        { "R1 OR B", "BACK TO THE RACK (A TAKE WAITS HERE)" },
+        { "VOL BUTTONS", "VOLUME" },
+        { "MENU", "SCREEN BRIGHTNESS" },
+        { "SEL + START", "QUIT" },
+        { NULL, NULL } };
+    int take = c->state == CATCH_TAKE, fx = c->through;
+    const char *(*page[2])[2] = { !take ? LIVE : fx ? SIDE2 : SIDE1, ALWAYS };
+    dim_case(0.7f);
+    int w = 430, x = SCR_W / 2 - w / 2, y = 32, step = 21, rows = 4;
+    for (int i = 0; page[0][i][0]; i++) rows++;
+    int warp = fx && c->sticks;
+    rows += warp;
+    big_module(x, y, w, 52 + rows * step, &RS[UTIL], !take ? "CATCH: BEFORE AND WHILE RECORDING" : fx ? "CATCH: SIDE 2, EFFECTS" : "CATCH: SIDE 1, DRY", 1);
+    int yy = y + 30;
+    for (int p = 0; p < 2; p++) {
+        for (int i = 0; page[p][i][0]; i++, yy += step) {
+            dr_text(x + 20, yy, page[p][i][0], 1, ORANGE, 1.f);
+            dr_text(x + 116, yy, page[p][i][1], 1, SILK, p ? 0.7f : 0.95f);
+        }
+        if (p) break;
+        if (warp) {
+            dr_text(x + 20, yy, "R STICK", 1, ORANGE, 1.f);
+            dr_text(x + 116, yy, take ? "WARP (IT'S IN WHAT YOU SAVE)" : "WARP (YOU HEAR IT, IT ISN'T RECORDED)", 1, SILK, 0.95f);
+            yy += step;
+        }
+        dr_hline(x + 14, x + w - 15, yy - 1, GREY, 0.5f);
+        yy += 9;
+    }
+}
+
 void screen_catch(uint32_t *fb, const CatchUi *c)
 {
     start_frame(fb);
@@ -1101,6 +1166,8 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
     UiState u;
     memset(&u, 0, sizeof(u));
     footer(&u, NULL, keys);
+    if (c->help) catch_guide(c);
+    else if (!printing) dr_text(8, SCR_H - 9, "HOLD SELECT: GUIDE", 1, GREY, 0.8f);
     finish(c->brightness);
 }
 
@@ -1233,7 +1300,10 @@ static void memory(const UiState *u)
         dr_disc(bx, by, 7, k == 2 ? col(240, 120, 40) : col(210, 210, 214), 1.f);
         dr_disc(bx - 2, by - 2, 2, col(255, 255, 255), 0.4f);
     }
-    footer(u, "SELECT + Y RENAMES THE CHOSEN PATCH", G_UP G_DOWN " PATCH   L1 R1 JUMP 10   A LOAD   B BACK");
+    char tip[96] = "SELECT + Y RENAMES THE CHOSEN PATCH";
+    if (patch_original(u->patch_sel) && !patch_is_original(u->patch_sel))
+        snprintf(tip, sizeof(tip), "SELECT + B BRINGS BACK %s   SELECT + Y RENAMES", patch_original(u->patch_sel)->name);
+    footer(u, tip, G_UP G_DOWN " PATCH   L1 R1 JUMP 10   A LOAD   B BACK");
 }
 
 /* ---------- naming: a keypad module ---------- */

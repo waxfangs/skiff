@@ -75,6 +75,7 @@ typedef struct {
     const FxDef *fx[NSLOTS];    /* the effects that are on, in order, and how much sound each makes */
     float fx_lv[NSLOTS];
     int nfx;
+    int help, sticks;           /* the guide is up / the pad has sticks, so it mentions WARP */
 } CatchUi;
 
 /* the naming keyboard: four rows of letters, then SPACE / DELETE / DONE */

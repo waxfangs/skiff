@@ -96,14 +96,15 @@ L2 / R2             input trim
 Start               mute / unmute
 Select + L1 / R1    previous / next patch
 Select + X          MEMORY (patches): A load, Y save here (and name it),
-                    X surprise me, Select + Y rename, B back
+                    X surprise me, Select + Y rename, Select + B bring a
+                    preset back, B back
 Select + A          save over the current patch (press twice)
 Volume buttons      volume
 Select + B          input: auto / stereo / left / right / mono
 Select + Y          output: ADAPTER / BRICK
 Select + Up / Down  screen brightness (also the Menu button)
 Select (hold)       show the controls, and what's connected
-Select + Start      quit
+Select + Start      quit (it asks first if CATCH has a take you haven't saved)
 
 STICKS AND WARP (Brick Pro, or any pad with two sticks)
 Left stick         moves like the D-pad (hold to keep moving)
@@ -260,13 +261,20 @@ chains that turn into quite different things depending on what you play
 into them. Slots 51-100 are yours. A * after the patch name
 means you've changed something since loading it.
 
-Saving: in the patch list pick a slot and press Y. A keyboard opens with a
+Saving: in the patch list pick a slot and press Y. If there's a patch in that
+slot it asks first: Y again replaces it. A keyboard opens with a
 name ready: the D-pad moves, A types, B deletes, Start (or DONE) saves,
 Y cancels. Select + Y on a saved patch renames it.
 
 Surprise me: press X in the patch list for a random chain of three or four
 effects in a sensible order, levelled like the presets. Press X again for
-another; Y saves one you like. Until saved it shows as NEW at the top.
+another; Y saves one you like. The list moves to the first empty slot for it,
+so it never lands on a patch you have. Until saved it shows as NEW at the top,
+even after quitting and starting again.
+
+Bringing a preset back: if you've saved over one of slots 1-50, pick it in the
+patch list and press Select + B. The preset returns, and your patch moves to
+the first empty slot, so nothing is lost.
 
 If you had saved your own patches into slots that now hold presets (1-50),
 they are moved up to 51 and beyond (SKIFF tells you where when it starts)
@@ -331,6 +339,7 @@ Before and while recording:
   L2 / R2     the mic's gain, 0 to +24 dB
   L1          low cut: off, RUMBLE, WIND
   Left/Right, Up/Down   while listening through effects: patches, surprises
+  Select (hold)  a guide to the buttons, for whatever you're doing
 With a take:
   A           after recording: play the take / stop
   Y           after recording: flip the tape
@@ -444,7 +453,7 @@ past a good one; Up then goes forward again before rolling anything new.
 Start saves the sample with the surprise's name on the end of the file name.
 A surprise takes your rack's place: when you leave CATCH, the last one you
 were on is in the RACK, marked NEW. To keep it as a patch, hold Select and
-press X, choose a slot and press Y. To get your own rack back instead, press
+press X, then press Y: it's already on an empty slot. To get your own rack back instead, press
 Down until YOUR RACK shows before you leave CATCH.
 
 SAVING WITH EFFECTS

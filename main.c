@@ -25,7 +25,7 @@
 #include "mictest.h"
 #include "catch.h"
 
-#define VERSION "3.16.0"
+#define VERSION "3.17.0"
 
 enum { B_UP, B_DOWN, B_LEFT, B_RIGHT, B_A, B_B, B_X, B_Y,
        B_L1, B_R1, B_L2, B_R2, B_START, B_SELECT, B_MENU, B_COUNT };
@@ -87,6 +87,8 @@ static int menu_sel, remove_confirm, move_from;
 static int pick_cat, pick_item;
 static int patch_sel;
 static double save_confirm_until;
+static int over_slot = -1;             /* MEMORY: Y was pressed once on this slot, which has a patch in it */
+static double over_until;
 /* Surprise me: an unsaved chain with its own name */
 static int scratch;
 static char scratch_name[PATCH_NAME];
@@ -175,6 +177,7 @@ static void save_state(void)
     fprintf(f, "patch %d\ntrim %.1f\npatch_level %.1f\ninput %d\nbrightness %d\noutput %s\n", cur_patch + 1, trim_db, patch_level, input_mode, brightness, audio_output_pref());
     fprintf(f, "view_style %d\nview_palette %d\nview_drift %d\n", view_style, view_palette, view_drift);
     fprintf(f, "warp_mode %d\n", warp_mode());
+    if (scratch) fprintf(f, "scratch %s\n", scratch_name);   /* a surprise that isn't saved yet is still one next time */
     fx_favs_write(f);
     SlotSpec spec[NSLOTS];
     engine_get(spec);
@@ -195,9 +198,15 @@ static int load_state(void)
     SlotSpec spec[NSLOTS];
     memset(spec, 0, sizeof(spec));
     int chain = 0;
+    char unsaved[PATCH_NAME] = "";
     while (fgets(line, sizeof(line), f)) {
         char k[32]; float v; int idx; SlotSpec s;
         if (patch_parse_slot(line, &idx, &s)) { spec[idx] = s; chain = 1; continue; }
+        if (!strncmp(line, "scratch ", 8)) {
+            snprintf(unsaved, sizeof(unsaved), "%.*s", PATCH_NAME - 1, line + 8);
+            unsaved[strcspn(unsaved, "\r\n")] = 0;
+            continue;
+        }
         if (!strncmp(line, "favs ", 5)) { fx_favs_read(line + 5); continue; }
         if (!strncmp(line, "output ", 7)) {   /* the output chosen with Select + Y */
             snprintf(acfg.out_dev, sizeof(acfg.out_dev), "%.95s", line + 7);
@@ -222,6 +231,7 @@ static int load_state(void)
     if (view_style < 0 || view_style >= VIEW_STYLES) view_style = 0;
     if (view_palette < 0 || view_palette >= VIEW_PALETTES) view_palette = 0;
     if (chain) engine_load(spec);
+    if (chain && unsaved[0]) { scratch = 1; snprintf(scratch_name, sizeof(scratch_name), "%s", unsaved); }
     return chain;
 }
 
@@ -239,6 +249,7 @@ static void load_patch(int i)
     engine_set_patch_level(patch_level);
     cur_patch = i;
     scratch = 0;
+    save_confirm_until = 0;
     memset(sel_param_of, 0, sizeof(sel_param_of));
     say("%02d %s", i + 1, p->name);
     mark_dirty();
@@ -271,6 +282,33 @@ static void save_patch_named(int i, const char *given)
 
 static void save_patch(int i) { save_patch_named(i, NULL); }
 
+/* MEMORY opens on the patch you're on. A surprise isn't any patch yet, so it
+ * opens on an empty slot, ready for Y. */
+static void open_memory(void)
+{
+    int empty = scratch ? patch_first_free() : -1;
+    mode = M_PATCHES;
+    patch_sel = empty >= 0 ? empty : cur_patch;
+    over_slot = -1;
+}
+
+/* Select + B in MEMORY: the preset that came in this slot. A patch of yours
+ * there moves to an empty slot. */
+static void bring_back(int i)
+{
+    int to = patch_restore(i);
+    if (to == RESTORE_NONE) { say("SLOTS 51-100 ARE YOURS: NO PRESET HERE"); return; }
+    if (to == RESTORE_SAME) { say("%02d IS ALREADY THE ORIGINAL", i + 1); return; }
+    if (to == RESTORE_NO_ROOM) { say("NO EMPTY SLOT TO MOVE YOUR %02d TO", i + 1); return; }
+    if (to == i) say("%02d %s IS BACK", i + 1, patch_get(i)->name);
+    else {
+        if (cur_patch == i) cur_patch = to;   /* you were on yours: you still are */
+        say("%02d %s IS BACK. YOURS IS NOW %02d", i + 1, patch_get(i)->name, to + 1);
+    }
+    toast_t = 5.f;
+    mark_dirty();
+}
+
 /* ---------- naming keyboard ---------- */
 
 static void open_naming(int purpose, int slot)
@@ -286,7 +324,7 @@ static void open_naming(int purpose, int slot)
         if (scratch) snprintf(name_buf, sizeof(name_buf), "%s", scratch_name);
         else if (slot == cur_patch && p->used) snprintf(name_buf, sizeof(name_buf), "%s", p->name);
         else { SlotSpec spec[NSLOTS]; engine_get(spec); patch_auto_name(spec, name_buf, sizeof(name_buf)); }
-        if (p->used && slot != cur_patch) snprintf(name_title, sizeof(name_title), "SAVE TO %02d (REPLACES %.18s)", slot + 1, p->name);
+        if (p->used && (scratch || slot != cur_patch)) snprintf(name_title, sizeof(name_title), "SAVE TO %02d (REPLACES %.18s)", slot + 1, p->name);
         else snprintf(name_title, sizeof(name_title), "SAVE TO %02d", slot + 1);
     }
     key_row = 0; key_col = 0;
@@ -346,6 +384,7 @@ static void surprise(void)
     patch_level = lv;
     engine_set_patch_level(lv);
     scratch = 1;
+    save_confirm_until = 0;
     memset(sel_param_of, 0, sizeof(sel_param_of));
     say("SURPRISE: %s  (Y TO SAVE)", scratch_name);
     mark_dirty();
@@ -832,6 +871,14 @@ static void leave_catch(int to)
     mode = to;
 }
 
+/* quitting now would lose a recording: one being made, being saved with effects,
+ * or waiting in CATCH (it stays there while you're in the other tabs) */
+static int take_at_risk(void)
+{
+    if (catch_print_state() != PRINT_IDLE || catch_state() == CATCH_REC) return 1;
+    return catch_state() == CATCH_TAKE && !catch_saving() && !catch_take_kept();
+}
+
 /* the D-pad does what it does on side 2 */
 static int listening_fx(int st) { return listen == LISTEN_FX && catch_through() && (st == CATCH_READY || st == CATCH_REC); }
 
@@ -956,7 +1003,20 @@ static void press(int b)
         return;
     }
     if (held[B_SELECT] && held[B_START]) {
-        if (!platform_is_pi()) { running = 0; return; }
+        if (!platform_is_pi()) {
+            static double asked = -10;
+            if (b != B_SELECT && b != B_START) return;
+            if (take_at_risk() && now - asked > 4.0) {
+                asked = now;
+                select_used = 1;
+                help_on = 0;
+                say(mode == M_CATCH ? "NOT SAVED! SELECT + START AGAIN QUITS" : "CATCH'S TAKE ISN'T SAVED! SELECT + START AGAIN QUITS");
+                toast_t = 4.f;
+                return;
+            }
+            running = 0;
+            return;
+        }
         poweroff_ask = 1;
         select_used = 1;
         say("POWER OFF?   A = YES   B = NO");
@@ -964,7 +1024,12 @@ static void press(int b)
         return;
     }
     if (b == B_MENU) { brightness = (brightness + 1) % 5; say("BRIGHTNESS %d", brightness); mark_dirty(); return; }
-    if (mode == M_CATCH) { if (b != B_SELECT && !held[B_SELECT]) catch_press(b, now); return; }   /* CATCH has its own buttons */
+    if (mode == M_CATCH) {   /* CATCH has its own buttons; Select is only its guide */
+        if (b == B_SELECT) { select_down_t = now; select_used = 0; }
+        else if (held[B_SELECT]) { select_used = 1; help_on = 0; }
+        else catch_press(b, now);
+        return;
+    }
     if (mode == M_VIEW && view_auto) { mode = M_CHAIN; view_auto = 0; return; }   /* VISUAL came on by itself: any button goes back */
     if (b == B_SELECT) { select_down_t = now; select_used = 0; return; }
 
@@ -980,12 +1045,13 @@ static void press(int b)
             break;
         case B_L1: step_patch(-1); break;
         case B_R1: step_patch(1); break;
-        case B_X: mode = M_PATCHES; patch_sel = cur_patch; break;
+        case B_X: open_memory(); break;
         case B_A:
             if (now < save_confirm_until) { save_patch(cur_patch); save_confirm_until = 0; }
-            else { save_confirm_until = now + 2.5; say("SELECT + A AGAIN TO SAVE OVER %02d", cur_patch + 1); }
+            else { save_confirm_until = now + 2.5; say("SELECT + A AGAIN REPLACES %02d %s", cur_patch + 1, patch_get(cur_patch)->name); }
             break;
         case B_B:
+            if (mode == M_PATCHES) { bring_back(patch_sel); break; }
             input_mode = (input_mode + 1) % INPUT_MODES;
             engine_set_input_mode(input_mode);
             say("INPUT: %s", INPUT_MODE_NAMES[input_mode]);
@@ -1004,7 +1070,7 @@ static void press(int b)
     if (mode == M_NAME) { naming_press(b); return; }
 
     /* everywhere: mute and input trim */
-    if (b == B_START) { engine_set_mute(!engine_muted()); if (!engine_muted()) say("SOUND ON"); return; }
+    if (b == B_START) { engine_set_mute(!engine_muted()); if (!engine_muted()) say("SOUND ON"); else toast_t = 0; return; }
     if (b == B_L2 || b == B_R2) { nudge_trim(b == B_L2 ? -1 : 1); start_repeat(b, now); return; }
 
     const FxDef *d = sel_fx();
@@ -1132,8 +1198,21 @@ static void press(int b)
             if (patch_get(patch_sel)->used) { load_patch(patch_sel); mode = M_CHAIN; }
             else say("NOTHING SAVED THERE YET");
             break;
-        case B_Y: open_naming(NAME_SAVE, patch_sel); break;
-        case B_X: surprise(); break;
+        case B_Y:
+            if (patch_get(patch_sel)->used && (over_slot != patch_sel || now > over_until)) {   /* there's a patch there: ask first */
+                over_slot = patch_sel;
+                over_until = now + 4.0;
+                say("Y AGAIN REPLACES %02d %s", patch_sel + 1, patch_get(patch_sel)->name);
+                toast_t = 4.f;
+                break;
+            }
+            over_slot = -1;
+            open_naming(NAME_SAVE, patch_sel);
+            break;
+        case B_X:
+            surprise();
+            if (patch_get(patch_sel)->used) open_memory();   /* on to an empty slot, so Y saves it there */
+            break;
         case B_B: mode = M_CHAIN; break;
         }
         break;
@@ -1630,7 +1709,8 @@ int main(int argc, char **argv)
     {
         if (patch_moved(cur_patch) >= 0) cur_patch = patch_moved(cur_patch);   /* you were on a patch of yours that moved */
         const Patch *p = patch_get(cur_patch);
-        say("%02d %s", cur_patch + 1, p && p->used ? p->name : "");
+        if (scratch) say("NEW %s  (NOT SAVED YET)", scratch_name);
+        else say("%02d %s", cur_patch + 1, p && p->used ? p->name : "");
         int first = -1;
         for (int i = 0; i < NPRESETS; i++) if (patch_moved(i) >= 0 && (first < 0 || patch_moved(i) < first)) first = patch_moved(i);
         if (patch_moved_count() > 0) {   /* an upgrade put fresh presets in 1-50 */
@@ -1719,7 +1799,7 @@ int main(int argc, char **argv)
         left_stick_tick();
         float warp_a = warp_tick(now);
         audio_poll(now);
-        if (held[B_SELECT] && !select_used && select_down_t >= 0 && now - select_down_t > 0.6 && mode != M_PICKER && mode != M_PATCHES && mode != M_NAME && mode != M_CATCH) help_on = 1;
+        if (held[B_SELECT] && !select_used && select_down_t >= 0 && now - select_down_t > 0.6 && mode != M_PICKER && mode != M_PATCHES && mode != M_NAME && !(mode == M_CATCH && catch_print_state() != PRINT_IDLE)) help_on = 1;
         if (now >= battery_next) { battery_read(&battery, &charging); battery_next = now + 15.0; }
         if (platform_is_pi() && now >= health_next) {
             chip_temp = platform_temp_c();
@@ -1853,6 +1933,8 @@ int main(int argc, char **argv)
             c.toast = toast;
             c.toast_a = ui.toast_a;
             c.brightness = brightness;
+            c.help = help_on;
+            c.sticks = ui.sticks;
             screen_catch(fb, &c);
         } else if (mode == M_VIEW && !help_on) {
             static float sl[1024], sr[1024], bar;
@@ -1868,9 +1950,10 @@ int main(int argc, char **argv)
             screen_draw(fb, &ui);
         {   /* the tabs along the bottom: CATCH  RACK  VISUAL */
             static float vis_bar;
-            if (mode == M_CATCH) screen_tabs(fb, 0, 1.f);
+            if (help_on) vis_bar = 0;   /* the guide needs the room */
+            else if (mode == M_CATCH) screen_tabs(fb, 0, 1.f);
             else if (mode == M_CHAIN) screen_tabs(fb, 1, 1.f);
-            else if (mode == M_VIEW && !help_on) {
+            else if (mode == M_VIEW) {
                 float want = view_bar_pinned || now < view_bar_until ? 1.f : 0.f;
                 vis_bar += (want - vis_bar) * fminf(1.f, (float)dt * 4.f);
                 screen_tabs(fb, 2, vis_bar);
