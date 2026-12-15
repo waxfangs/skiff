@@ -42,6 +42,12 @@ void audio_device_event(int added, int iscapture, unsigned id);
 void audio_stop(void);
 void audio_status(AudioStatus *s);
 void audio_hold_input(int on);              /* CATCH: close the live input and keep it closed */
+/* CATCH's own mic, into the same path as the live input, so it's kept in step
+ * with the output the same way. open and close on the main thread, the mic
+ * closed or paused; audio_feed on the mic's thread (interleaved stereo). */
+void audio_feed_open(int block);            /* the mic's block, in frames */
+void audio_feed(const float *lr, int frames);
+void audio_feed_close(void);
 void audio_set_volume(float g);   /* the volume buttons on the adapter, 0..1, over everything */
 void audio_lock(void);
 void audio_unlock(void);

@@ -3,15 +3,17 @@
  *
  * While CATCH is open it owns the output: SKIFF's rack is faded out, the live
  * input is let go (it may be the same mic) and nothing plays while recording,
- * so there's no feedback.
+ * so there's no feedback - unless you choose to LISTEN on headphones.
  */
 #ifndef SKIFF_CATCH_H
 #define SKIFF_CATCH_H
 
-#define CATCH_MAX_S 60
+#define CATCH_MAX_S 60                 /* from pressing A */
+#define CATCH_BACK_S 5                 /* the look-back: this much from before A is kept too */
 #define CATCH_TAIL_S 15               /* a save with effects keeps at most this much ringing after the take */
 #define CATCH_PEAKS_PER_S 50           /* the waveform: one peak per 20 ms */
-#define CATCH_MAX_PEAKS (CATCH_MAX_S * CATCH_PEAKS_PER_S)
+#define CATCH_LOOK_PEAKS (CATCH_BACK_S * CATCH_PEAKS_PER_S + 1)
+#define CATCH_MAX_PEAKS (CATCH_MAX_S * CATCH_PEAKS_PER_S + CATCH_LOOK_PEAKS)
 
 enum { CATCH_READY, CATCH_REC, CATCH_TAKE, CATCH_NOMIC };
 
@@ -46,14 +48,40 @@ int  catch_through(void);
 int  catch_playing(void);
 int  catch_just_filled(void);          /* the take reached the 60 s limit (asked once) */
 
-float catch_level(void);               /* the mic right now, 0..1 peak */
-float catch_rec_seconds(void);
+float catch_level(void);               /* the mic right now with its gain, 0..1 peak */
+float catch_rec_seconds(void);         /* since A was pressed */
 float catch_take_seconds(void);
 float catch_play_pos(void);            /* 0..1 through the take */
 const float *catch_peaks(int *n);      /* the take's (or recording's) waveform */
 
 /* 1 if the adapter's mic is open */
 int  catch_has_mic(void);
+
+/* The look-back. While READY, the last few seconds are always held, and a
+ * recording starts with them. IN is put where A was pressed, so a take begins
+ * as you'd expect; slide IN left and what came before is there. A take stopped
+ * within a second starts at the look-back: A, A grabs what just happened. */
+int   catch_look(float *out);          /* its waveform, oldest first; how many (CATCH_LOOK_PEAKS at most) */
+int   catch_before_peaks(void);        /* how much of catch_peaks came before A */
+
+/* The mic: a gain and a low cut. Both are heard while listening and are in the take. */
+int   catch_gain_db(void);             /* 0, 6 .. 24 */
+int   catch_gain_step(int dir);        /* 1 changed, 0 already at the end */
+enum { CUT_OFF, CUT_RUMBLE, CUT_WIND, CUTS };   /* nothing, below 80 Hz, below 160 Hz */
+int   catch_cut(void);
+void  catch_cut_next(void);
+
+/* Too loud for the mic's input: distorted, and nothing can undo it. */
+int   catch_too_loud(void);            /* in the last 2 seconds */
+int   catch_take_loud(void);           /* somewhere between the markers */
+const unsigned char *catch_loud_marks(void);   /* 1 for each of catch_peaks where it was */
+
+/* Listening: the mic on headphones, while READY or recording, straight or
+ * (catch_set_through) through the rack. The take itself is always dry. Two
+ * seconds flat out - a speaker howling, usually - and it stops by itself. */
+void  catch_listen(int on);            /* eases in and out over 50 ms */
+int   catch_listening(void);
+int   catch_howled(void);              /* it stopped itself (asked once) */
 
 /* saving: the take goes to a CATCH folder at the top of the SD card as a WAV
  * (mono, 24-bit). It's written in the background so the screen doesn't stall. */
@@ -91,7 +119,8 @@ int   catch_trim_move(int dir, int held);     /* held: 0 one nudge, then counts 
 int   catch_trimmed(void);                     /* a marker has been moved in from the edge */
 float catch_trim_seconds(void);                /* the length between them, at normal speed */
 
-/* audio thread: 1 while CATCH owns the output; fills l/r with the take or silence */
+/* audio thread: 1 while CATCH owns the output. catch_fill gets the live mic in
+ * l/r and puts the take, what you're listening to, or silence there instead. */
 int  catch_active(void);
 void catch_fill(float *l, float *r, int n);
 

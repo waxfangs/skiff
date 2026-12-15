@@ -18,7 +18,7 @@
 
 #define FADE 240                       /* 5 ms at 48 kHz: playback starts and stops without a click */
 
-static int rate = 48000, max_frames;   /* max_frames: the longest take */
+static int rate = 48000, max_frames;   /* max_frames: the longest take, its look-back included */
 static int raw_frames;                 /* what raw holds: the longest take at the slowest speed, and its echoes */
 static float *raw;                     /* the recording as it comes in, and later the take with its effects: interleaved stereo */
 static float *take;                    /* the kept take: one channel */
@@ -31,11 +31,34 @@ static float peak_acc;
 static int peak_cnt;
 
 static SDL_AudioDeviceID mic;
+static int mic_block = 512;
 static int in_ch = 2, in_s16;
-static int state = CATCH_READY;
+static volatile int state = CATCH_READY;
 static volatile int is_open;
 static int filled_note;
 static char err[160], note[64];
+
+/* the look-back: a ring of whole 20 ms blocks, written by the mic while READY */
+static float *look;                    /* interleaved stereo, LOOK_BLOCKS blocks */
+static float look_pk[CATCH_LOOK_PEAKS];
+static volatile unsigned look_n;       /* frames put in since it was last emptied */
+static int before_n;                   /* frames of the take from before A */
+static volatile int stop_at;           /* where this recording is full: 60 s after A */
+
+/* the mic's gain, low cut, and what was too loud */
+static volatile int gain_i, cut;
+static const float CUT_HZ[CUTS] = { 12.f, 80.f, 160.f };   /* "off" still keeps a mic's offset out of the headphones */
+#define LOUD_LV 0.985f                 /* three samples in a row up here: the input has run out of room */
+static volatile int loud_left;         /* frames until it's forgotten */
+static int loud_run;
+static unsigned char loud_at[CATCH_MAX_PEAKS];
+static volatile int mic_side = -1;     /* 0 left only, 1 right only, -1 both: as keep_take decides it, but live */
+static float mic_e[2];
+
+/* listening, on the output thread */
+static volatile int listening, howled;
+static float mon_g, mon_gain = 1.f, mon_w = 0.5f;   /* faded in / the mic's gain / how much is the left side */
+static int mon_cut = -1, mon_hot;
 
 /* saving, on its own thread */
 static SDL_Thread *saver;
@@ -155,36 +178,146 @@ static int render(float *out, int most, int a, int b, int sp, int bk)
     return n;
 }
 
+/* ---------- gain and low cut ---------- */
+
+/* 24 dB an octave below hz: two second-order sections, in double, as the lowest
+ * one sits a long way under the sample rate */
+typedef struct { double b0, b1, b2, a1, a2, s1, s2; } Biq;
+typedef struct { Biq q[2]; } Cut;
+
+static void cut_set(Cut *c, float hz, float x0)
+{
+    static const double Q[2] = { 0.54119610, 1.30656296 };   /* Butterworth */
+    double w = 2 * 3.14159265358979 * hz / rate, cs = cos(w);
+    for (int k = 0; k < 2; k++) {
+        Biq *q = &c->q[k];
+        double al = sin(w) / (2 * Q[k]), a0 = 1 + al;
+        q->b0 = q->b2 = (1 + cs) / 2 / a0; q->b1 = -(1 + cs) / a0;
+        q->a1 = -2 * cs / a0; q->a2 = (1 - al) / a0;
+        q->s1 = k ? 0 : -q->b0 * x0;   /* as if it had been at x0 for ever: no thump as it starts */
+        q->s2 = k ? 0 : q->b2 * x0;
+    }
+}
+
+static inline float cut_run(Cut *c, float in)
+{
+    double x = in;
+    for (int k = 0; k < 2; k++) {
+        Biq *q = &c->q[k];
+        double y = q->b0 * x + q->s1;
+        q->s1 = q->b1 * x - q->a1 * y + q->s2;
+        q->s2 = q->b2 * x - q->a2 * y;
+        x = y;
+    }
+    return (float)x;
+}
+
+#define GAINS 5                        /* 0 to +24 dB, 6 at a time */
+static float gain_now(void) { return (float)(1 << gain_i); }   /* 6.02 dB is double */
+int  catch_gain_db(void) { return gain_i * 6; }
+int  catch_cut(void) { return cut; }
+void catch_cut_next(void) { cut = (cut + 1) % CUTS; }
+
+int catch_gain_step(int dir)
+{
+    int to = gain_i + dir;
+    if (to < 0 || to >= GAINS) return 0;
+    gain_i = to;
+    return 1;
+}
+
+int catch_too_loud(void) { return loud_left > 0; }
+const unsigned char *catch_loud_marks(void) { return loud_at; }
+
+int catch_take_loud(void)
+{
+    if (state != CATCH_TAKE || take_n <= 0) return 0;
+    int per = rate / CATCH_PEAKS_PER_S;
+    for (int k = trim_a / per; k < npeaks && k * per < trim_b; k++) if (loud_at[k]) return 1;
+    return 0;
+}
+
 /* ---------- the mic ---------- */
 
-static void capture_cb(void *ud, Uint8 *stream, int len)
+/* a block from the mic, as stereo: on to the output for listening, and into the
+ * take or the look-back */
+static void mic_in(const float *lr, int frames)
 {
-    (void)ud;
-    int frames = len / (in_ch * (in_s16 ? 2 : 4));
-    int n = raw_n, keep = storing ? (frames < max_frames - n ? frames : max_frames - n) : 0;
-    float pk = 0;
+    audio_feed(lr, frames);
+    int n = raw_n, keep = storing ? (frames < stop_at - n ? frames : stop_at - n) : 0;
+    int per = rate / CATCH_PEAKS_PER_S, looking = look && state == CATCH_READY && !keep;
+    unsigned ln = look_n, size = (unsigned)(CATCH_LOOK_PEAKS * per);
+    float pk = 0, g = gain_now(), el = 0, er = 0;
     for (int i = 0; i < frames; i++) {
-        float lr[2];
-        for (int c = 0; c < 2; c++) {
-            int k = i * in_ch + (in_ch > 1 ? c : 0);
-            lr[c] = in_s16 ? ((const Sint16 *)stream)[k] / 32768.f : ((const float *)stream)[k];
-        }
-        float a = fmaxf(fabsf(lr[0]), fabsf(lr[1]));
+        float l = lr[2 * i], r = lr[2 * i + 1];
+        float a = fmaxf(fabsf(l), fabsf(r));
         if (a > pk) pk = a;
+        el += l * l; er += r * r;
+        loud_run = a >= LOUD_LV ? loud_run + 1 : 0;
+        if (loud_run >= 3) loud_left = 2 * rate;
+        else if (loud_left > 0) loud_left--;
         if (i < keep) {
-            raw[(size_t)(n + i) * 2] = lr[0];
-            raw[(size_t)(n + i) * 2 + 1] = lr[1];
-            if (a > peak_acc) peak_acc = a;
-            if (++peak_cnt >= rate / CATCH_PEAKS_PER_S && npeaks < CATCH_MAX_PEAKS) {
+            raw[(size_t)(n + i) * 2] = l;
+            raw[(size_t)(n + i) * 2 + 1] = r;
+            if (a * g > peak_acc) peak_acc = a * g;
+            if (++peak_cnt >= per && npeaks < CATCH_MAX_PEAKS) {
                 peaks[npeaks] = peak_acc;
                 __atomic_store_n(&npeaks, npeaks + 1, __ATOMIC_RELEASE);
                 peak_acc = 0; peak_cnt = 0;
             }
+        } else if (looking) {
+            unsigned at = ln % size;
+            look[(size_t)at * 2] = l;
+            look[(size_t)at * 2 + 1] = r;
+            if (at % (unsigned)per == 0) look_pk[at / (unsigned)per] = 0;
+            if (a * g > look_pk[at / (unsigned)per]) look_pk[at / (unsigned)per] = a * g;
+            ln++;
         }
     }
-    level = pk;
+    level = pk * g;
+    /* the same test as a finished take's, over the last second or so */
+    float k = fminf(1.f, (float)frames / (float)rate);
+    mic_e[0] += (el / (float)(frames > 0 ? frames : 1) - mic_e[0]) * k;
+    mic_e[1] += (er / (float)(frames > 0 ? frames : 1) - mic_e[1]) * k;
+    if (mic_e[0] + mic_e[1] > 1e-9f) mic_side = mic_e[0] > 100.f * mic_e[1] ? 0 : mic_e[1] > 100.f * mic_e[0] ? 1 : -1;
+    if (looking) __atomic_store_n(&look_n, ln, __ATOMIC_RELEASE);
     if (keep > 0) __atomic_store_n(&raw_n, n + keep, __ATOMIC_RELEASE);
 }
+
+static void capture_cb(void *ud, Uint8 *stream, int len)
+{
+    (void)ud;
+    static float lr[512 * 2];
+    int frames = len / (in_ch * (in_s16 ? 2 : 4));
+    for (int s = 0; s < frames; s += 512) {
+        int m = frames - s < 512 ? frames - s : 512;
+        for (int i = 0; i < m; i++)
+            for (int c = 0; c < 2; c++) {
+                int k = (s + i) * in_ch + (in_ch > 1 ? c : 0);
+                lr[2 * i + c] = in_s16 ? ((const Sint16 *)stream)[k] / 32768.f : ((const float *)stream)[k];
+            }
+        mic_in(lr, m);
+    }
+}
+
+/* how many frames the look-back holds now, starting on a whole block */
+static int look_frames(unsigned n)
+{
+    unsigned per = (unsigned)(rate / CATCH_PEAKS_PER_S), size = CATCH_LOOK_PEAKS * per;
+    if (n <= size) return (int)n;
+    return (int)(n - (n - size + per - 1) / per * per);
+}
+
+int catch_look(float *out)
+{
+    if (!look || state != CATCH_READY) return 0;
+    unsigned per = (unsigned)(rate / CATCH_PEAKS_PER_S), n = __atomic_load_n(&look_n, __ATOMIC_ACQUIRE);
+    unsigned first = (n - (unsigned)look_frames(n)) / per, last = n / per;   /* not the block still being filled */
+    for (unsigned k = first; k < last; k++) out[k - first] = look_pk[k % CATCH_LOOK_PEAKS];
+    return (int)(last - first);
+}
+
+int catch_before_peaks(void) { return before_n / (rate / CATCH_PEAKS_PER_S); }
 
 static int has_ci(const char *hay, const char *needle)
 {
@@ -247,6 +380,7 @@ static SDL_AudioDeviceID try_open(const char *name, const char *alsa, int s16, i
     if (alsa) setenv("AUDIODEV", alsa, 1);
     SDL_AudioDeviceID id = SDL_OpenAudioDevice(name, 1, &want, &have, 0);
     if (alsa) unsetenv("AUDIODEV");
+    if (id) mic_block = have.samples > 0 ? have.samples : samples;
     return id;
 }
 
@@ -264,6 +398,10 @@ static int open_mic(void)
     if (!mic) { snprintf(err, sizeof(err), "%s", SDL_GetError()); nlog("catch: adapter refused: %s", err); return 0; }
     err[0] = 0;
     nlog("catch: adapter mic open (%s, %s, %d ch)", nm ? nm : dev, in_s16 ? "16-bit" : "float", in_ch);
+    look_n = 0;
+    mic_e[0] = mic_e[1] = 0; mic_side = -1;
+    loud_left = loud_run = 0;
+    audio_feed_open(mic_block);
     SDL_PauseAudioDevice(mic, 0);
     return 1;
 }
@@ -272,8 +410,10 @@ static void close_mic(void)
 {
     if (!mic) return;
     SDL_CloseAudioDevice(mic);
+    audio_feed_close();
     mic = 0;
     level = 0;
+    loud_left = 0;
 }
 
 int catch_has_mic(void) { return mic != 0; }
@@ -284,10 +424,11 @@ void catch_open(float r)
 {
     if (is_open) return;
     rate = r > 0 ? (int)r : 48000;
-    max_frames = CATCH_MAX_S * rate;
+    max_frames = CATCH_MAX_S * rate + CATCH_LOOK_PEAKS * (rate / CATCH_PEAKS_PER_S);
     raw_frames = (int)((float)max_frames / SPEED[0].ratio) + CATCH_TAIL_S * rate;
-    if (!raw) raw = malloc((size_t)raw_frames * 2 * sizeof(float));   /* about 100 MB, but only what's used is really taken */
+    if (!raw) raw = malloc((size_t)raw_frames * 2 * sizeof(float));   /* about 105 MB, but only what's used is really taken */
     if (!take) take = malloc((size_t)max_frames * sizeof(float));
+    if (!look) look = malloc((size_t)(CATCH_LOOK_PEAKS * (rate / CATCH_PEAKS_PER_S)) * 2 * sizeof(float));   /* without it there's just no look-back */
     sinc_init();
     if (!raw || !take) { state = CATCH_NOMIC; snprintf(err, sizeof(err), "NOT ENOUGH MEMORY"); return; }
     audio_hold_input(1);               /* SKIFF's live input lets go: it may be this same mic */
@@ -310,6 +451,7 @@ void catch_close(void)
     audio_lock();
     playing = 0;
     through = 0;
+    listening = 0; howled = 0;
     is_open = 0;
     audio_unlock();
     close_mic();
@@ -320,7 +462,7 @@ int catch_active(void) { return is_open; }
 int catch_state(void) { return state; }
 int catch_playing(void) { return playing; }
 float catch_level(void) { return level; }
-float catch_rec_seconds(void) { return (float)raw_n / (float)rate; }
+float catch_rec_seconds(void) { return (float)(raw_n - before_n) / (float)rate; }
 float catch_take_seconds(void) { return (float)take_n / (float)rate; }
 float catch_play_pos(void) { return take_n > 0 ? (float)(play_at / take_n) : 0.f; }
 const float *catch_peaks(int *n) { *n = __atomic_load_n(&npeaks, __ATOMIC_ACQUIRE); return peaks; }
@@ -336,20 +478,36 @@ void catch_record(void)
     audio_lock();
     playing = 0;
     audio_unlock();
+    int per = rate / CATCH_PEAKS_PER_S;
     SDL_LockAudioDevice(mic);
-    raw_n = 0;
-    npeaks = 0;
-    peak_acc = 0; peak_cnt = 0;
+    /* the recording goes on from where the look-back ends; the mic leaves the
+     * look-back alone from here, so it's copied in afterwards, without holding the mic up */
+    unsigned n = state == CATCH_READY && look ? look_n : 0;
+    before_n = look_frames(n);
+    raw_n = before_n;
+    stop_at = before_n + CATCH_MAX_S * rate;
+    npeaks = before_n / per;
+    peak_cnt = before_n % per;
+    peak_acc = peak_cnt ? look_pk[n / (unsigned)per % CATCH_LOOK_PEAKS] : 0;
     storing = 1;
+    state = CATCH_REC;
     SDL_UnlockAudioDevice(mic);
+    unsigned size = (unsigned)(CATCH_LOOK_PEAKS * per), from = n - (unsigned)before_n;
+    for (int i = 0; i < before_n;) {
+        unsigned at = (from + (unsigned)i) % size, m = size - at;
+        if (m > (unsigned)(before_n - i)) m = (unsigned)(before_n - i);
+        memcpy(raw + (size_t)i * 2, look + (size_t)at * 2, (size_t)m * 2 * sizeof(float));
+        i += (int)m;
+    }
+    for (int k = 0; k < before_n / per; k++) peaks[k] = look_pk[(from / (unsigned)per + (unsigned)k) % CATCH_LOOK_PEAKS];
     take_n = 0;
     take_base[0] = 0;
-    state = CATCH_REC;
 }
 
 /* Keep the take: one channel. Some mics are on one side only, so a side
  * that's far quieter than the other is left out; otherwise the two are mixed.
- * The tiny offset some mics have is taken off so the take sits on zero. */
+ * The tiny offset some mics have is taken off so the take sits on zero. Then the
+ * mic's low cut and gain, if they're on. */
 static void keep_take(void)
 {
     int n = raw_n;
@@ -365,10 +523,30 @@ static void keep_take(void)
     }
     float dc = n > 0 ? (float)(sum / n) : 0.f;
     for (int i = 0; i < n; i++) take[i] -= dc;
-    /* the level stays as it was recorded */
+    /* where it was too loud, before anything is done to it */
+    int per = rate / CATCH_PEAKS_PER_S, np = 0, run = 0;
+    memset(loud_at, 0, sizeof(loud_at));
+    for (int i = 0; i < n; i++) {
+        float a = fmaxf(side == 1 ? 0.f : fabsf(raw[2 * i]), side == 0 ? 0.f : fabsf(raw[2 * i + 1]));
+        run = a >= LOUD_LV ? run + 1 : 0;
+        if (run >= 3 && i / per < CATCH_MAX_PEAKS) loud_at[i / per] = 1;
+    }
+    if (cut != CUT_OFF && n > 0) {
+        Cut c;
+        cut_set(&c, CUT_HZ[cut], take[0]);
+        for (int i = 0; i < n; i++) take[i] = cut_run(&c, take[i]);
+    }
+    /* With no gain and no cut the level stays as it was recorded. The gain goes
+     * only as far as the loudest moment has room for, so it never distorts. */
+    if (gain_i > 0 || cut != CUT_OFF) {
+        float g = gain_now(), top = 0;
+        for (int i = 0; i < n; i++) if (fabsf(take[i]) > top) top = fabsf(take[i]);
+        if (top * g > 0.98f) g = 0.98f / top;
+        for (int i = 0; i < n; i++) take[i] *= g;
+        nlog("catch: low cut %d, gain +%d dB asked, %+.1f dB given", cut, gain_i * 6, 20.0 * log10(g));
+    }
     snprintf(note, sizeof(note), "%s", side == 0 ? "LEFT SIDE" : side == 1 ? "RIGHT SIDE" : "BOTH SIDES");
     /* the waveform, from the kept take */
-    int per = rate / CATCH_PEAKS_PER_S, np = 0;
     for (int s = 0; s < n && np < CATCH_MAX_PEAKS; s += per, np++) {
         float pk = 0;
         for (int i = s; i < s + per && i < n; i++) if (fabsf(take[i]) > pk) pk = fabsf(take[i]);
@@ -376,7 +554,10 @@ static void keep_take(void)
     }
     npeaks = np;
     take_n = n;
-    trim_a = 0; trim_b = n; trim_sel = 0;   /* a new take starts untrimmed, at normal speed */
+    /* a new take starts where A was pressed, at normal speed. Stopped within a
+     * second, it's what came before that you were after: it starts there. */
+    trim_a = n - before_n >= rate ? before_n : 0;
+    trim_b = n; trim_sel = 0;
     speed = CATCH_NORMAL; back = 0;
     take_id++;                         /* a new take: not on the card yet */
     nlog("catch: take %.1f s, %s", n / (double)rate, note);
@@ -389,7 +570,8 @@ void catch_stop(void)
     storing = 0;
     if (mic) SDL_UnlockAudioDevice(mic);
     if (raw_n < rate / 10) {           /* under a tenth of a second: nothing worth keeping */
-        raw_n = 0; npeaks = 0; take_n = 0;
+        raw_n = 0; npeaks = 0; take_n = 0; before_n = 0;
+        look_n = 0;
         state = CATCH_READY;
         return;
     }
@@ -410,8 +592,9 @@ void catch_clear(void)
     trim_a = trim_b = 0; trim_sel = 0;
     speed = CATCH_NORMAL; back = 0;
     audio_unlock();
-    raw_n = 0; npeaks = 0;
+    raw_n = 0; npeaks = 0; before_n = 0;
     take_base[0] = 0;
+    look_n = 0;                        /* the mic isn't looking back yet: that starts afresh with READY */
     if (mic) state = CATCH_READY;
     else { state = CATCH_NOMIC; snprintf(err, sizeof(err), "NO ADAPTER FOUND"); }   /* catch_poll makes it READY once it's back */
     nlog("catch: take cleared");
@@ -419,7 +602,7 @@ void catch_clear(void)
 
 void catch_poll(double now)
 {
-    if (state == CATCH_REC && raw_n >= max_frames) { filled_note = 1; catch_stop(); }
+    if (state == CATCH_REC && raw_n >= stop_at) { filled_note = 1; catch_stop(); }
     if (!is_open || !take || now < next_look) return;
     next_look = now + 1.0;             /* the adapter can come and go while CATCH is open */
     if (mic && !adapter_present()) {
@@ -816,7 +999,7 @@ void catch_stop_play(void)
 void catch_set_through(int on) { through = on ? 1 : 0; }
 int  catch_through(void) { return through; }
 
-void catch_fill(float *l, float *r, int n)
+static void fill_take(float *l, float *r, int n)
 {
     int i = 0;
     if (print_state == PRINT_WAIT) {
@@ -858,4 +1041,55 @@ void catch_fill(float *l, float *r, int n)
         tape_v = v;
     }
     for (; i < n; i++) l[i] = r[i] = 0.f;
+}
+
+/* ---------- listening ---------- */
+
+void catch_listen(int on)
+{
+    audio_lock();
+    if (on && !listening) { howled = 0; mon_hot = 0; }
+    listening = on ? 1 : 0;
+    audio_unlock();
+}
+
+int catch_listening(void) { return listening; }
+int catch_howled(void) { int h = howled; howled = 0; return h; }
+
+/* the live mic into l: one channel, as the take will have it, faded in and out */
+static void listen_in(float *l, const float *r, int n)
+{
+    static Cut c;
+    int want = listening && mic && (state == CATCH_READY || state == CATCH_REC);
+    if (!want && mon_g <= 0.f) { mon_cut = -1; memset(l, 0, (size_t)n * sizeof(float)); return; }
+    float step = 1.f / (0.05f * (float)rate), top = 0, gain = gain_now();
+    float w = mic_side < 0 ? 0.5f : mic_side == 0 ? 1.f : 0.f;
+    for (int i = 0; i < n; i++) {
+        if (mon_cut != cut && mon_g <= 0.f) {   /* a new cut starts in silence, so it never clicks */
+            mon_cut = cut;
+            mon_gain = gain; mon_w = w;
+            cut_set(&c, CUT_HZ[mon_cut], l[i] * w + r[i] * (1.f - w));
+        }
+        mon_g += want && mon_cut == cut ? step : -step;
+        mon_g = mon_g < 0.f ? 0.f : mon_g > 1.f ? 1.f : mon_g;
+        mon_gain += (gain - mon_gain) * 0.001f;
+        mon_w += (w - mon_w) * 0.0005f;
+        float x = cut_run(&c, l[i] * mon_w + r[i] * (1.f - mon_w)) * mon_gain, a = fabsf(x);
+        if (a > top) top = a;
+        if (a > 0.7f) x = copysignf(0.7f + 0.28f * tanhf((a - 0.7f) / 0.28f), x);   /* ears: never past full */
+        l[i] = x * mon_g;
+    }
+    /* flat out without a break: a speaker is feeding the mic, or it's no good for ears anyway */
+    mon_hot = want && top >= 0.85f ? mon_hot + n : 0;
+    if (mon_hot > 2 * rate) { listening = 0; howled = 1; mon_hot = 0; }
+}
+
+void catch_fill(float *l, float *r, int n)
+{
+    static float live[4096];
+    if (n > 4096) n = 4096;
+    memcpy(live, l, (size_t)n * sizeof(float));
+    listen_in(live, r, n);
+    fill_take(l, r, n);
+    for (int i = 0; i < n; i++) { l[i] += live[i]; r[i] += live[i]; }
 }

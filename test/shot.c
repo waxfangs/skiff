@@ -181,9 +181,29 @@ int main(void)
         c.speed = "1X"; c.normal = 1; c.back = 0;
         c.print = PRINT_TAKE; SHOT("catch_fx_surprise_saving");
         c.print = PRINT_IDLE; c.surprise = 0; c.through = 0; c.nfx = 0;
-        c.state = CATCH_REC; c.rec_s = 23.4f; c.level = 0.25f; SHOT("catch_rec");
-        c.level = 1.f; SHOT("catch_loud");
-        c.state = CATCH_READY; c.level = 0.02f; c.npeaks = 0; SHOT("catch_ready");
+        /* a take with its look-back, and one that was too loud in places */
+        static unsigned char hot[CATCH_MAX_PEAKS];
+        c.state = CATCH_TAKE; c.before = 250; c.trim_a = 250.f / 620.f; c.trim_b = 1; c.trimmed = 1; c.trim_sel = 0; c.trim_s = 7.4f; c.saved_dry = 0; SHOT("catch_dry_before");
+        for (int i = 60; i < 72; i++) hot[i] = 1;
+        c.loud_at = hot; c.take_loud = 1; c.trim_a = 0; SHOT("catch_dry_loud");
+        c.loud_at = NULL; c.take_loud = 0;
+        /* live: ready, recording, listening */
+        static const char *HOW[3] = { "off", "dry", "fx" };
+        for (int k = 0; k < 3; k++) {
+            c.listen = k; c.through = k == 2; c.nfx = 0; c.surprise = 0;
+            if (k == 2) {
+                const Patch *pt = patch_get(6);
+                snprintf(nm, sizeof(nm), "07 %s", pt->name); c.through_name = nm;
+                for (int i = 0; i < NSLOTS; i++) if (pt->slot[i].def && pt->slot[i].on) { c.fx_lv[c.nfx] = 0.1f * (float)i; c.fx[c.nfx++] = pt->slot[i].def; }
+            }
+            c.gain_db = k * 12; c.cut = k;
+            c.state = CATCH_READY; c.level = 0.05f; c.peaks = pk + 40; c.npeaks = k ? CATCH_LOOK_PEAKS - 1 : 90;
+            snprintf(nm + 32, 16, "catch_ready_%s", HOW[k]); { char f[32]; snprintf(f, sizeof(f), "%s", nm + 32); SHOT(f); }
+            c.state = CATCH_REC; c.rec_s = 7.4f; c.peaks = pk; c.npeaks = 620; c.level = 0.25f;
+            snprintf(nm + 32, 16, "catch_rec_%s", HOW[k]); { char f[32]; snprintf(f, sizeof(f), "%s", nm + 32); SHOT(f); }
+        }
+        c.listen = 1; c.through = 0; c.loud = 1; c.level = 1.f; SHOT("catch_rec_loud");
+        c.loud = 0; c.npeaks = 0; c.listen = 0; c.gain_db = 0; c.cut = 0;
         c.state = CATCH_NOMIC; c.mic = 0; c.level = 0; SHOT("catch_nomic");
     }
     free(fb);

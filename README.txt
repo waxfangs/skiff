@@ -325,7 +325,13 @@ CATCH (in progress)
 CATCH records a sound with a mic in the adapter and saves it as a sample. Press L1 in the
 rack to tab over to it. While CATCH is open the rack goes quiet and the live
 input rests.
+Before and while recording:
   A           record; A again stops (up to 60 seconds)
+  Y           listen on headphones: dry, then through effects, then off
+  L2 / R2     the mic's gain, 0 to +24 dB
+  L1          low cut: off, RUMBLE, WIND
+  Left/Right, Up/Down   while listening through effects: patches, surprises
+With a take:
   A           after recording: play the take / stop
   Y           after recording: flip the tape
   L2 / R2     after recording: tape speed, slower / faster
@@ -345,11 +351,11 @@ After recording, the take is a tape with two sides:
 The side you're looking at is the one you hear and the one Start saves: the
 big line at the bottom says which. If the take is playing when you flip back
 to side 1, it carries on dry, so you can compare the two.
-Nothing plays while recording, so there's no feedback. A take keeps the
-level it was recorded at (the waveform is zoomed to fill the screen, but the
-sound isn't changed). Plug a mic with a
-plain 3.5 mm plug into the adapter's pink jack and headphones into the
-other; its level is set on the mic. CATCH uses only this mic, not the
+Unless you're listening, nothing plays while recording, so there's no feedback.
+With no gain and no low cut a take keeps the level it was recorded at (the
+waveform is zoomed to fill the screen, but the sound isn't changed). Plug a
+mic with a plain 3.5 mm plug into the adapter's pink jack and headphones into
+the other. CATCH uses only this mic, not the
 Brick's built-in one.
 
 CATCH looks like a tape recorder in the rack's case. The reels turn while it
@@ -358,6 +364,37 @@ is full, the 60 seconds are up. The needle shows the mic, or the take while it
 plays. At the top, the lamp for the side you're on is lit, DRY or EFFECTS. A
 green light on a lamp means that version is on the card; on EFFECTS it goes
 by the patch you're on, so you can see which ones you've already saved.
+
+THE LOOK-BACK
+While the screen says READY, CATCH always holds the last 5 seconds, and every
+recording starts with them. So when you hear something good, press A: you
+already have it. IN is put where you pressed A, so the take starts where you'd
+expect; slide IN left and what came before is there, shown in grey. Press A
+twice, within a second, and you get just what came before. Clearing a take
+starts the 5 seconds again.
+
+LISTENING
+Y lets you hear the mic on headphones, before and while recording. Y again
+puts it through the effects: the rack, any patch, or a surprise, with WARP on
+the right stick. You can change them while it records. The recording itself is
+always dry, so nothing is lost: when you stop, it plays through the same
+effects, on side 2, and Start saves it that way. Flip to side 1 for the dry
+one. WARP moves you made while recording aren't kept; make them again as side
+2 saves. After you clear a take you go on listening as you were.
+HEADPHONES ONLY, and turn the volume down before you put them on. A speaker in
+the adapter would feed back into the mic and howl, so listening is off each
+time you open CATCH, and if the sound is flat out for 2 seconds it stops
+itself. It needs the output set to ADAPTER (in the rack, Select + Y).
+
+GAIN AND LOW CUT
+Gain makes quiet places louder, in your ears and in the take. It brings the
+mic's hiss up too, so moving closer is always better. A take is never pushed
+into distortion: if its loudest moment has no room, the whole take gets less
+gain. RUMBLE takes out thumps and handling noise (below 80 Hz), WIND takes out
+more (below 160 Hz). They're part of the take as they're set when you stop,
+and can't be undone afterwards, so leave them off unless you need them.
+TOO LOUD means the mic's signal was too strong and distorted; gain has nothing
+to do with it, only distance helps. Those moments are red in the take.
 
 TRIMMING
 On side 1, two markers sit at the take's edges: IN and OUT. Up / Down picks

@@ -29,6 +29,8 @@ static int out_fallback;
 static int in_frames, out_frames, rate;
 static double next_try;
 static volatile int hold_in;          /* CATCH has the mic: the live input stays closed */
+static volatile int feeding;          /* ... and sends what it hears here instead */
+static int cushion_rack;              /* the rack's cushion, kept while CATCH feeds */
 
 /* CATCH: the output crossfades between the rack and CATCH's take over ~20 ms */
 static float catch_mix;
@@ -152,12 +154,9 @@ static const char *driver(void)
 
 /* ---------- callbacks (audio threads) ---------- */
 
-static void capture_cb(void *ud, Uint8 *stream, int len)
+static void ring_put(const float *in, int frames)
 {
-    (void)ud;
     raise_priority(0);
-    const float *in = (const float *)stream;
-    int frames = len / (int)(2 * sizeof(float));
     unsigned w = __atomic_load_n(&ring_w, __ATOMIC_RELAXED);
     unsigned r = __atomic_load_n(&ring_r, __ATOMIC_ACQUIRE);
     int space = RING_FRAMES - (int)(w - r);
@@ -171,6 +170,14 @@ static void capture_cb(void *ud, Uint8 *stream, int len)
     __atomic_store_n(&last_in_t, SDL_GetPerformanceCounter(), __ATOMIC_RELEASE);
 }
 
+static void capture_cb(void *ud, Uint8 *stream, int len)
+{
+    (void)ud;
+    ring_put((const float *)stream, len / (int)(2 * sizeof(float)));
+}
+
+void audio_feed(const float *lr, int frames) { if (feeding) ring_put(lr, frames); }
+
 static void playback_cb(void *ud, Uint8 *stream, int len)
 {
     (void)ud;
@@ -181,7 +188,7 @@ static void playback_cb(void *ud, Uint8 *stream, int len)
     if (frames > MAX_FRAMES) frames = MAX_FRAMES;
 
     int got = 0;
-    if (in_dev) {
+    if (in_dev || feeding) {
         unsigned r = __atomic_load_n(&ring_r, __ATOMIC_RELAXED);
         unsigned w = __atomic_load_n(&ring_w, __ATOMIC_ACQUIRE);
         int avail = (int)(w - r);
@@ -262,6 +269,8 @@ static void playback_cb(void *ud, Uint8 *stream, int len)
         catch_print_feed(buf_l, buf_r, frames);   /* saving with effects: kept here, before the volume */
     } else if (cat || catch_mix > 0.f) {
         float step = 1.f / (0.02f * (float)rate);
+        memcpy(cb_l, buf_l, (size_t)frames * sizeof(float));   /* CATCH's mic, to listen to */
+        memcpy(cb_r, buf_r, (size_t)frames * sizeof(float));
         if (catch_mix < 1.f) engine_process(buf_l, buf_r, frames);   /* the rack, fading out or back in */
         catch_fill(cb_l, cb_r, frames);
         for (int i = 0; i < frames; i++) {
@@ -571,6 +580,27 @@ void audio_hold_input(int on)
         hold_in = 0;
         next_try = 0;   /* open it again on the next poll */
     }
+}
+
+void audio_feed_open(int block)
+{
+    audio_lock();
+    __atomic_store_n(&ring_r, __atomic_load_n(&ring_w, __ATOMIC_ACQUIRE), __ATOMIC_RELEASE);
+    priming = 1;
+    in_frames = block;
+    cushion_rack = cushion;
+    feeding = 1;
+    audio_unlock();
+}
+
+void audio_feed_close(void)
+{
+    if (!feeding) return;
+    audio_lock();
+    feeding = 0;
+    priming = 1;
+    cushion = cushion_rack;            /* what CATCH's mic needed says nothing about the rack */
+    audio_unlock();
 }
 
 void audio_stop(void)

@@ -7,6 +7,9 @@
 void audio_lock(void) {}
 void audio_unlock(void) {}
 void audio_hold_input(int h) { (void)h; }
+void audio_feed_open(int b) { (void)b; }
+void audio_feed(const float *lr, int n) { (void)lr; (void)n; }
+void audio_feed_close(void) {}
 void nlog(const char *f, ...) { (void)f; }
 
 static int fails;
@@ -15,6 +18,7 @@ static void check(const char *what, int ok) { printf("  %-58s %s\n", what, ok ? 
 static void fake_take(float seconds)
 {
     raw_n = (int)(seconds * rate);
+    before_n = 0;
     for (int i = 0; i < raw_n; i++) {
         float t = i / (float)rate;
         raw[2 * i] = raw[2 * i + 1] = 0.4f * sinf(6.2832f * 220.f * t) * expf(-fmodf(t, 0.5f) * 5.f);
@@ -22,6 +26,182 @@ static void fake_take(float seconds)
     take_base[0] = 0;
     keep_take();
     state = CATCH_TAKE;
+}
+
+/* the world, as the mic hears it: the same sample for the same moment, always */
+static int world_at;
+static float world_amp = 0.2f, world_hz = 331.f, world_dc;
+static float world(int i) { return world_dc + world_amp * (0.8f * sinf(6.2831853f * fmodf(world_hz / rate * (float)(i % rate), 1.f)) + 0.2f * (float)((unsigned)i * 2654435761u >> 16 & 1023) / 1023.f); }
+static void hear(float seconds, int block)
+{
+    static float lr[2048];
+    for (int n = (int)(seconds * (float)rate); n > 0; n -= block) {
+        int m = n < block ? n : block;
+        for (int i = 0; i < m; i++) lr[2 * i] = lr[2 * i + 1] = world(world_at++);
+        mic_in(lr, m);
+    }
+}
+
+static float rms(const float *x, int a, int b) { double e = 0; for (int i = a; i < b; i++) e += x[i] * x[i]; return (float)sqrt(e / (b - a)); }
+
+static int wav(const char *name, int *ch, float *sec, float *last);
+
+/* outdoors: look-back, gain, low cut, what was too loud, and listening */
+static void outdoors(void)
+{
+    static float l[512], r[512];
+    char msg[160];
+    mic = 1;
+    state = CATCH_READY; take_n = 0; look_n = 0;
+    hear(12.34f, 512);
+    float lk[CATCH_LOOK_PEAKS];
+    int n = catch_look(lk);
+    check("ready: it holds the last 5 seconds", n >= CATCH_BACK_S * CATCH_PEAKS_PER_S - 1 && n <= CATCH_LOOK_PEAKS && lk[0] > 0.1f && lk[n - 1] > 0.1f);
+    int pressed = world_at;
+    catch_record();
+    check("A: the clock starts at 0", catch_rec_seconds() == 0.f);
+    hear(3.21f, 512);
+    int bad = 0;
+    for (int i = 0; i < raw_n; i++) if (raw[2 * i] != world(pressed - before_n + i)) bad++;
+    check("no sample lost or repeated where they join", bad == 0 && raw_n == before_n + world_at - pressed && before_n >= CATCH_BACK_S * rate - rate / 50);
+    int live_n = npeaks, off = 0;
+    static float was[CATCH_MAX_PEAKS];
+    memcpy(was, peaks, sizeof(was));
+    catch_stop();
+    for (int k = 0; k < live_n; k++) if (fabsf(was[k] - peaks[k]) > 0.02f) off++;
+    check("the waveform while recording was the right one", off == 0 && live_n >= npeaks - 1);
+    check("IN is where A was pressed", trim_a == before_n && trim_b == take_n && fabsf(catch_trim_seconds() - 3.21f) < 0.001f);
+    catch_play_start();
+    check("and that's where it plays from", (int)play_at == before_n);
+    for (int k = 0; k < 200; k++) catch_trim_move(-1, k);
+    check("IN slides back over what came before", trim_a == 0);
+    catch_clear();
+    check("cleared: the look-back starts again", catch_look(lk) == 0);
+
+    hear(1.5f, 480);
+    catch_record(); hear(0.2f, 480); catch_stop();
+    check("A, A: just what came before, all of it", catch_state() == CATCH_TAKE && trim_a == 0 && fabsf(catch_take_seconds() - 1.7f) < 0.001f);
+    catch_clear();
+    catch_record(); hear(0.05f, 480); catch_stop();
+    check("A, A with nothing held: no take", catch_state() == CATCH_READY);
+    hear(8.f, 512);
+    catch_record(); hear(70.f, 512); next_look = 1e9; catch_poll(0);
+    check("60 seconds from A, and the look-back as well", catch_state() == CATCH_TAKE && fabsf(catch_trim_seconds() - 60.f) < 0.001f && catch_take_seconds() > 64.9f && catch_just_filled());
+    while (catch_speed_step(-1)) {}
+    trim_a = 0; take_id++;
+    catch_save();
+    int ch; float sec, last;
+    check("all 65 of them save at quarter speed", catch_just_saved(msg, sizeof(msg)) == 1 && wav(msg, &ch, &sec, &last) && fabsf(sec - 4.f * catch_take_seconds()) < 0.1f);
+    catch_clear();
+
+    /* gain */
+    while (catch_gain_step(-1)) {}
+    world_amp = 0.02f; world_dc = 0.03f;
+    float dry = 0, up = 0;
+    for (int g = 0; g < 2; g++) {
+        hear(1.f, 512); catch_record(); hear(2.f, 512); catch_stop();
+        *(g ? &up : &dry) = rms(take, 0, take_n);
+        catch_clear();
+        catch_gain_step(1); catch_gain_step(1);
+    }
+    check("+12 dB is four times as loud, the mic's offset gone", fabsf(up / dry - 4.f) < 0.01f);
+    world_amp = 0.5f; world_dc = 0;
+    hear(1.f, 512); catch_record(); hear(2.f, 512); catch_stop();
+    float top = 0;
+    for (int i = 0; i < take_n; i++) top = fmaxf(top, fabsf(take[i]));
+    check("too much gain stops short of distorting", top > 0.97f && top <= 0.981f && !catch_take_loud());
+    catch_clear();
+    while (catch_gain_step(-1)) {}
+
+    /* low cut: thumps and wind go, birds stay, and an offset doesn't thump */
+    static const float HZ[4] = { 25, 50, 120, 2000 };
+    float db[CUTS][4];
+    world_amp = 0.2f; world_dc = 0.1f;
+    float start = 0;
+    for (int c = 0; c < CUTS; c++, catch_cut_next())
+        for (int k = 0; k < 4; k++) {
+            state = CATCH_REC; before_n = 0; raw_n = 2 * rate;
+            for (int i = 0; i < raw_n; i++) raw[2 * i] = raw[2 * i + 1] = 0.1f + 0.2f * sinf(6.2831853f * fmodf(HZ[k] / rate * (float)(i % rate), 1.f));
+            storing = 0; catch_stop(); catch_stop_play();
+            db[c][k] = 20.f * log10f(rms(take, rate / 2, 2 * rate) / 0.141421f);
+            if (c) for (int i = 0; i < rate / 20; i++) start = fmaxf(start, fabsf(take[i]));
+            catch_clear();
+        }
+    for (int c = 1; c < CUTS; c++) printf("    %s cut: 25 Hz %.0f, 50 Hz %.0f, 120 Hz %.1f, 2 kHz %.2f dB\n", c == 1 ? "rumble" : "wind", db[c][0], db[c][1], db[c][2], db[c][3]);
+    check("off: nothing is cut", fabsf(db[0][0]) < 0.05f && fabsf(db[0][3]) < 0.05f);
+    check("rumble: thumps go, the rest stays", db[1][0] < -35.f && db[1][1] < -15.f && db[1][2] > -0.5f && fabsf(db[1][3]) < 0.05f);
+    check("wind: cuts higher", db[2][1] < -35.f && db[2][2] < -8.f && fabsf(db[2][3]) < 0.05f);
+    check("it starts without a thump", start < 0.35f && catch_cut() == CUT_OFF);
+
+    /* too loud */
+    world_dc = 0; world_amp = 0.2f;
+    hear(1.f, 512);
+    check("a fair level isn't too loud", !catch_too_loud());
+    catch_record(); hear(2.f, 512);
+    float flat[128];
+    for (int i = 0; i < 128; i++) flat[i] = 1.f;
+    mic_in(flat, 64);
+    check("a distorted moment: it says so", catch_too_loud());
+    hear(1.f, 512);
+    check("and still does a second later", catch_too_loud());
+    hear(2.f, 512);
+    check("then lets it go", !catch_too_loud());
+    catch_stop();
+    int marks = 0;
+    for (int k = 0; k < npeaks; k++) marks += loud_at[k];
+    check("the take remembers where", marks >= 1 && marks <= 2 && loud_at[3 * CATCH_PEAKS_PER_S] && catch_take_loud());
+    trim_a = 4 * rate;
+    check("trimmed off, the take is fine", !catch_take_loud());
+    catch_clear();
+
+    /* listening: what audio.c does, the mic already in l and r */
+#define LIVE(secs) for (int q = 0; q < (int)((secs) * (float)rate / 512.f); q++)
+#define WORLD for (int i = 0; i < 512; i++) l[i] = r[i] = world(world_at + i); hear(512.5f / (float)rate, 512)
+    float pk = 0, step = 0, prev = 0;
+    LIVE(0.5f) { WORLD; catch_fill(l, r, 512); for (int i = 0; i < 512; i++) pk = fmaxf(pk, fabsf(l[i])); }
+    check("not listening: silent", pk == 0.f);
+    catch_listen(1);
+    LIVE(1.f) { WORLD; catch_fill(l, r, 512); for (int i = 0; i < 512; i++) pk = fmaxf(pk, fabsf(l[i])); }
+    check("listening: the mic", pk > 0.15f && pk < 0.25f);
+    catch_record();
+    int at = world_at;
+    float worst = 0;
+    static float heard[48000];
+    for (int k = 0; k < 60; k++) { WORLD; catch_fill(l, r, 512); memcpy(heard + 512 * k, l, sizeof(l)); }
+    for (int i = 0; i < 512 * 60; i++) worst = fmaxf(worst, fabsf(heard[i] - (world(at + i) - 0.1f * world_amp)));
+    check("still, while it records, and it sounds the same", catch_state() == CATCH_REC && worst < 0.02f);
+    hear(1.f, 512);
+    catch_stop(); catch_stop_play();
+    LIVE(0.2f) { WORLD; catch_fill(l, r, 512); }
+    for (int i = 0, z = 1; i < 512; i++) { z = z && l[i] == 0.f; if (i == 511) check("a take: the mic goes quiet", z); }
+    catch_clear();
+    world_amp = 0.1f; world_hz = 110.f;
+    unsigned dice = 5;
+    float base = 0;
+    for (int i = 1; i < 4000; i++) base = fmaxf(base, fabsf(world(i) - world(i - 1)));
+    LIVE(40.f) {
+        if (q % 13 == 0) { dice = dice * 1103515245u + 12345u; int d = dice >> 16 & 3; if (d == 0) catch_cut_next(); else if (d == 1) catch_listen(!catch_listening()); else catch_gain_step(d == 2 && catch_gain_db() < 12 ? 1 : -1); }
+        WORLD; catch_fill(l, r, 512);
+        for (int i = 0; i < 512; i++) { step = fmaxf(step, fabsf(l[i] - prev)); prev = l[i]; }
+    }
+    check("switching gain, cut and listening about: no clicks", step < base * 4.f * 1.15f);
+    while (catch_gain_step(-1)) {}
+    while (catch_cut() != CUT_OFF) catch_cut_next();
+    catch_listen(1);
+    world_amp = 1.f;
+    pk = 0;
+    LIVE(1.5f) { WORLD; catch_fill(l, r, 512); for (int i = 0; i < 512; i++) pk = fmaxf(pk, fabsf(l[i])); }
+    check("a loud second and a half is let through, rounded off", catch_listening() && pk > 0.8f && pk < 1.f);
+    LIVE(1.f) { WORLD; catch_fill(l, r, 512); }
+    for (int i = 0, z = 1; i < 512; i++) { z = z && l[i] == 0.f; if (i == 511) check("a howl stops by itself, and says so once", z && !catch_listening() && catch_howled() && !catch_howled()); }
+    world_amp = 0.2f; world_hz = 331.f;
+    static float side[1024];
+    mic_e[0] = mic_e[1] = 0;           /* as when it's plugged in */
+    for (int q = 0; q < 200; q++) { for (int i = 0; i < 512; i++) { side[2 * i] = world(i); side[2 * i + 1] = 0.f; } mic_in(side, 512); }
+    check("a mic on one side only is heard in both ears", mic_side == 0);
+    mic_side = -1;
+    look_n = 0;
+    mic = 0;
 }
 
 /* what audio.c and main.c do; returns how many seconds it ran */
@@ -208,6 +388,8 @@ int main(void)
     catch_stop_play();
     fake_take(1.f);
     check("the next take starts normal again", catch_speed() == CATCH_NORMAL && !catch_backwards() && !catch_take_kept());
+
+    outdoors();
 
     /* every preset: it ends, isn't silent, doesn't clip, and finishes quietly */
     int bad = 0, capped = 0, done = 0;

@@ -48,8 +48,13 @@ typedef struct {
     float rec_s, take_s, play_pos;
     int playing;
     int mic;                /* the adapter's mic is open */
-    const float *peaks;
+    const float *peaks;     /* READY: the look-back's */
     int npeaks;
+    int before;             /* how many of them came before A was pressed */
+    const unsigned char *loud_at;   /* where the take is too loud, one for each peak */
+    int take_loud, loud;    /* somewhere between the markers / the mic, just now */
+    int listen;             /* hearing the mic: 0 no, 1 dry, 2 through effects */
+    int gain_db, cut;       /* the mic's gain and low cut (CUT_OFF ...) */
     int saved_dry, saved_fx, saving;   /* on the card: the dry take / the take through these effects; being written */
     int print;              /* saving with effects: PRINT_IDLE ... */
     float print_pos, print_s, print_tail;   /* 0..1 through the take / seconds kept / seconds of echoes so far */

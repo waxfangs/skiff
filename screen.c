@@ -845,9 +845,12 @@ static void catch_top(const char *win, Col wc, int side, int saved_dry, int save
 static void catch_wave(const CatchUi *c, int x, int y, int w, int h, Col wc, int posts)
 {
     oled(x, y, w, h);
-    int n = c->npeaks, rec = c->state == CATCH_REC, cap = rec ? CATCH_MAX_PEAKS : n > 0 ? n : 1;
+    int n = c->npeaks, ready = c->state == CATCH_READY, rec = c->state == CATCH_REC || ready;   /* rec: live, no markers */
+    int cap = ready ? CATCH_LOOK_PEAKS : rec ? CATCH_MAX_PEAKS : n > 0 ? n : 1, late = ready ? cap - n : 0;   /* the look-back slides in from the right */
     int iw = w - 8, foot = posts ? 20 : 4, mid = y + (h - foot) / 2 + (posts || rec ? 8 : 2), half = posts || rec ? (h - foot) / 2 - 10 : h / 2 - 5;
     if (rec) mid = y + h / 2 + 8;
+    if (rec && h < 80) { mid = y + h / 2; half = h / 2 - 5; }
+    else if (ready) { mid += 4; half -= 8; }   /* room for the words above it */
     dr_hline(x + 4, x + w - 5, mid, wc, 0.2f);
     float zoom = 1.f;       /* a finished take fills the window; only the picture, not the sound */
     if (!rec) {
@@ -858,14 +861,22 @@ static void catch_wave(const CatchUi *c, int x, int y, int w, int h, Col wc, int
     int run = c->playing && c->print != PRINT_WAIT;
     for (int px = 0; px < iw; px++) {
         int a = (int)((long)px * cap / iw), b = (int)((long)(px + 1) * cap / iw);
-        if (a >= n) break;
         if (b <= a) b = a + 1;
+        a -= late; b -= late;
+        if (a >= n) break;
+        if (a < 0) continue;
         float pk = 0;
+        int hot = 0;
+        for (int k = a; !rec && c->loud_at && k < b && k < n; k++) hot |= c->loud_at[k];
         for (int k = a; k < b && k < n; k++) if (c->peaks[k] > pk) pk = c->peaks[k];
         int hh = (int)(fminf(1.f, sqrtf(pk * zoom)) * (float)half);   /* a gentle curve: quiet sounds show, the mic's hiss stays a thin line */
         int outside = !rec && (px < (int)(c->trim_a * iw) || px >= (int)(c->trim_b * iw));
         int played = !rec && run && (c->back ? px > (int)(c->play_pos * iw) : px < (int)(c->play_pos * iw));
-        if (hh > 0) dr_vline(x + 4 + px, mid - hh, mid + hh, outside ? GREY : played ? SILK : wc, outside ? 0.3f : 0.9f);   /* what's trimmed off stays faintly in view */
+        if (hh > 0) dr_vline(x + 4 + px, mid - hh, mid + hh, hot ? RED : outside ? GREY : played ? SILK : wc, outside ? 0.3f : 0.9f);   /* what's trimmed off stays faintly in view */
+    }
+    if (rec && !ready && c->before > 0) {   /* where A was pressed: to its left, the look-back */
+        int ax = x + 4 + (int)((long)c->before * iw / cap);
+        dr_vline(ax, y + 20, y + h - 4, SILK, 0.6f);
     }
     if (rec) return;
     for (int m = 1; m >= 0; m--) {
@@ -934,15 +945,16 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
     start_frame(fb);
     int rec = c->state == CATCH_REC, take = c->state == CATCH_TAKE;
     int printing = c->print != PRINT_IDLE;   /* saving with effects */
-    int wet = take && c->through;            /* side 2 */
+    int ready = c->state == CATCH_READY, live = rec || ready;
+    int wet = c->through && (take || live);  /* side 2, or listening through effects */
     int busy = rec || printing;
     const Col VFD = { 255, 190, 110 };
     Col side = wet ? WET : DRY;
     char win[48], t[96], at[20], of[20];
     if (rec) { clock_s(at, sizeof(at), c->rec_s); clock_s(of, sizeof(of), CATCH_MAX_S); snprintf(win, sizeof(win), "REC %s / %s", at, of); }
     else if (take) snprintf(win, sizeof(win), "SIDE %d  %.2f S", wet ? 2 : 1, c->trim_s);
-    else snprintf(win, sizeof(win), "CATCH");
-    catch_top(win, rec ? RED : take ? side : VFD, take ? wet : -1, take && c->saved_dry, take && c->saved_fx);
+    else snprintf(win, sizeof(win), ready ? "READY" : "CATCH");
+    catch_top(win, rec ? RED : take || (live && c->listen) ? side : VFD, take ? wet : live ? c->listen - 1 : -1, take && c->saved_dry, take && c->saved_fx);
 
     /* one wide module between the rails */
     Style st = { { 196, 198, 200 }, { 20, 20, 22 }, { 210, 212, 216 }, { 230, 80, 60 }, 1 };
@@ -950,7 +962,7 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
     faceplate(x, y, w, h, &st);
     dr_blend(x + 1, y + 3, w - 2, 14, col(22, 22, 24), 1.f);
     dr_blend(x + 1, y, w - 2, 3, st.accent, 0.9f);
-    dr_text_c(SCR_W / 2, y + 7, wet ? c->surprise ? "SIDE 2 - SURPRISE!" : "SIDE 2 - EFFECTS" : take ? "SIDE 1 - DRY" : "TAPE RECORDER", 1, col(240, 240, 240), 1.f);
+    dr_text_c(SCR_W / 2, y + 7, live ? c->listen == 2 ? "LISTENING - EFFECTS" : c->listen ? "LISTENING - DRY" : "TAPE RECORDER" : wet ? c->surprise ? "SIDE 2 - SURPRISE!" : "SIDE 2 - EFFECTS" : take ? "SIDE 1 - DRY" : "TAPE RECORDER", 1, col(240, 240, 240), 1.f);
     for (int k = 0; k < 4; k++) { screw((float)(x + 7 + k * 156), CASE_TOP + 6.f); screw((float)(x + 7 + k * 156), RAIL_B + 6.f); }
 
     /* the reels: the tape winds from left to right, the minute while recording, the take while it plays */
@@ -978,10 +990,17 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
 
     char sp[32] = "";                        /* said again wherever it matters, unless it's just normal */
     if (take && (!c->normal || c->back)) snprintf(sp, sizeof(sp), "%s%s%s", c->normal ? "" : c->speed, !c->normal && c->back ? " " : "", c->back ? "BACKWARDS" : "");
+    static const char *CUT_NAME[CUTS] = { "OFF", "RUMBLE", "WIND" };
+    if (live) {                              /* the mic's settings, if they're doing anything */
+        char gs[12] = "";
+        if (c->gain_db) snprintf(gs, sizeof(gs), "GAIN +%d", c->gain_db);
+        snprintf(sp, sizeof(sp), "%s%s%s%s", gs, c->gain_db && c->cut ? "  " : "", c->cut ? CUT_NAME[c->cut] : "", c->cut ? " CUT" : "");
+    }
     if (wet) {
         dr_text(x + 12, y + 7, sp, 1, WET, 1.f);
-        catch_wave(c, x + 88, ty + 10, w - 176, 52, WET, 0);
-        if (c->ringing || c->print >= PRINT_TAIL) dr_text_r(x + w - 12, y + 7, "ECHOES RINGING", 1, WET, 1.f);
+        catch_wave(c, x + 88, ty + 10, w - 176, 52, rec ? RED : WET, 0);
+        if (live) dr_text_r(x + w - 12, y + 7, rec ? "RECORDING DRY" : c->npeaks >= CATCH_LOOK_PEAKS - 2 ? "5 S HELD" : "", 1, rec ? RED : WET, 1.f);
+        else if (c->ringing || c->print >= PRINT_TAIL) dr_text_r(x + w - 12, y + 7, "ECHOES RINGING", 1, WET, 1.f);
         else if (c->playing) dr_text_r(x + w - 12, y + 7, "PLAYING", 1, WET, 1.f);
         /* the patch, as big as its name allows, then its effects */
         const char *nm = c->through_name ? c->through_name : "";
@@ -1009,6 +1028,13 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
         dr_text_c(SCR_W / 2 + 74, ty + 24, "REC", 1, GREY, 0.9f);
         led(SCR_W / 2 - 74.f, ty + 16.f, GREEN, c->mic && c->state != CATCH_NOMIC ? 1.f : 0.f);
         dr_text_c(SCR_W / 2 - 74, ty + 24, "MIC", 1, GREY, 0.9f);
+        if (live) {                          /* the mic's gain and low cut, with their buttons */
+            if (c->gain_db) snprintf(t, sizeof(t), "+%d", c->gain_db);
+            dr_text_c(SCR_W / 2 - 74, ty + 41, c->gain_db ? t : "0", 2, c->gain_db ? ORANGE : SILK, 1.f);
+            dr_text_c(SCR_W / 2 - 74, ty + 61, "L2 GAIN R2", 1, GREY, 0.9f);
+            dr_text_c(SCR_W / 2 + (c->cut == CUT_RUMBLE ? 89 : 74), ty + 41, CUT_NAME[c->cut], 2, c->cut ? ORANGE : SILK, 1.f);
+            dr_text_c(SCR_W / 2 + 74, ty + 61, "L1 LOW CUT", 1, GREY, 0.9f);
+        }
         if (take) {                          /* tape speed and direction, with the buttons that change them */
             dr_text_c(SCR_W / 2 - 74, ty + 41, c->speed, 2, c->normal ? SILK : ORANGE, 1.f);
             dr_text_c(SCR_W / 2 - 74, ty + 61, "L2 SPEED R2", 1, GREY, 0.9f);
@@ -1021,18 +1047,22 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
         if (rec || take) {
             catch_wave(c, dx, dy, dw, dh, rec ? RED : DRY, take);
             if (take) {
-                if (c->trimmed) snprintf(t, sizeof(t), "TRIMMED FROM %.1f S", c->take_s);
+                if (c->take_loud) snprintf(t, sizeof(t), "RED IS TOO LOUD: DISTORTED");
+                else if (c->before > 0 && fabsf(c->trim_a * (float)c->npeaks - (float)c->before) < 1.5f && c->trim_b > 0.999f)
+                    snprintf(t, sizeof(t), G_LEFT " FOR WHAT CAME BEFORE YOU PRESSED A");
+                else if (c->trimmed) snprintf(t, sizeof(t), "TRIMMED FROM %.1f S", c->take_s);
                 else snprintf(t, sizeof(t), "THE WHOLE TAKE");
-                dr_text(dx + 10, dy + 8, t, 1, DRY, 0.9f);
+                dr_text(dx + 10, dy + 8, t, 1, c->take_loud ? RED : DRY, 0.9f);
                 if (c->playing) dr_text_r(dx + dw - 10, dy + 8, "PLAYING", 1, DRY, 1.f);
-            } else dr_text(dx + 10, dy + 8, "NOTHING PLAYS WHILE RECORDING", 1, GREY, 0.9f);
+            } else dr_text(dx + 10, dy + 8, c->listen ? "YOU HEAR IT AS IT RECORDS" : "NOTHING PLAYS WHILE RECORDING", 1, GREY, 0.9f);
+        } else if (ready) {                  /* the last few seconds going by */
+            catch_wave(c, dx, dy, dw, dh, OLED, 0);
+            dr_text(dx + 10, dy + 8, "ALWAYS HOLDS THE LAST 5 SECONDS", 1, OLED, 0.9f);
         } else {
-            int no = c->state == CATCH_NOMIC;
-            const char *big = no ? "NO MIC YET" : "READY";
+            const char *big = "NO MIC YET";
             oled(dx, dy, dw, dh);
-            glow_text(SCR_W / 2 - dr_text_w(big, 3) / 2, dy + 44, big, 3, no ? AMBER : OLED, 1.f);
-            snprintf(t, sizeof(t), "UP TO %d SECONDS", CATCH_MAX_S);
-            dr_text_c(SCR_W / 2, dy + 78, no ? "IT GOES IN THE ADAPTER" : t, 2, OLED, 0.8f);
+            glow_text(SCR_W / 2 - dr_text_w(big, 3) / 2, dy + 44, big, 3, AMBER, 1.f);
+            dr_text_c(SCR_W / 2, dy + 78, "IT GOES IN THE ADAPTER", 2, OLED, 0.8f);
         }
     }
 
@@ -1059,13 +1089,14 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
         }
         keys = wet ? "A PLAY   " G_LEFT G_RIGHT " PATCH   " G_UP G_DOWN " SURPRISE   Y FLIP TO DRY   X CLEAR"
                    : "A PLAY   " G_LEFT G_RIGHT " TRIM   " G_UP G_DOWN " IN / OUT   Y FLIP TO EFFECTS   X CLEAR";
-    } else if (c->level >= 0.99f && c->state != CATCH_NOMIC) {
-        catch_line(c, NULL, "TOO LOUD - MOVE THE MIC BACK", RED);
-        keys = rec ? "A STOP" : "A RECORD";
+    } else if (c->state == CATCH_NOMIC) {
+        catch_line(c, NULL, "PLUG IN THE ADAPTER AND MIC", AMBER);
+        keys = "R1 BACK TO THE RACK";
     } else {
-        if (c->state == CATCH_NOMIC) catch_line(c, NULL, "PLUG IN THE ADAPTER AND MIC", AMBER);
+        if (c->loud) catch_line(c, NULL, "TOO LOUD - MOVE THE MIC BACK", RED);
         else catch_line(c, "A", rec ? "STOPS" : "RECORDS", rec ? RED : VFD);
-        keys = rec ? NULL : "R1 BACK TO THE RACK";
+        keys = wet ? G_LEFT G_RIGHT " PATCH   " G_UP G_DOWN " SURPRISE   Y STOP LISTENING   L1 LOW CUT   L2 R2 GAIN"
+             : c->listen ? "Y LISTEN THROUGH EFFECTS" : "Y LISTEN ON HEADPHONES";
     }
     UiState u;
     memset(&u, 0, sizeof(u));

@@ -25,7 +25,7 @@
 #include "mictest.h"
 #include "catch.h"
 
-#define VERSION "3.15.0"
+#define VERSION "3.16.0"
 
 enum { B_UP, B_DOWN, B_LEFT, B_RIGHT, B_A, B_B, B_X, B_Y,
        B_L1, B_R1, B_L2, B_R2, B_START, B_SELECT, B_MENU, B_COUNT };
@@ -771,8 +771,49 @@ static int aud_ringing(double now)
     return !catch_playing() && now - heard < 0.8;   /* held a little, to bridge the gaps between echoes */
 }
 
+/* Listening to the mic on headphones, before and while recording: off, dry, or
+ * through the same effects as side 2, with the same patches and surprises. It's
+ * off each time CATCH opens, as a speaker in the adapter would howl. */
+enum { LISTEN_OFF, LISTEN_DRY, LISTEN_FX };
+static int listen;
+
+static void listen_to(int how)
+{
+    if (catch_listening()) { catch_listen(0); SDL_Delay(60); }   /* ease out first: nothing clicks */
+    if (how == LISTEN_FX) { if (!catch_through()) aud_start(); }
+    else aud_off();
+    listen = how;
+    catch_listen(how != LISTEN_OFF);
+}
+
+static void listen_next(void)
+{
+    AudioStatus a;
+    audio_status(&a);
+    toast_t = 0;
+    if (listen == LISTEN_OFF && (!a.out_ok || strcmp(a.out_label, "ADAPTER"))) {
+        say("TO LISTEN, SET THE RACK'S OUTPUT TO ADAPTER");
+        return;
+    }
+    int how = (listen + 1) % 3;
+    listen_to(how);
+    if (how == LISTEN_DRY) say("LISTENING: HEADPHONES ONLY");
+    else if (how == LISTEN_OFF) say("NOT LISTENING");
+}
+
+/* main loop */
+static void listen_tick(const AudioStatus *a)
+{
+    int howl = catch_howled();
+    if (listen == LISTEN_OFF || (!howl && (!a->out_ok || !strcmp(a->out_label, "ADAPTER")))) return;
+    if (catch_state() == CATCH_TAKE) { listen = LISTEN_OFF; catch_listen(0); }   /* leave the take on the side it's on */
+    else listen_to(LISTEN_OFF);
+    if (howl) { say("STOPPED: TOO LOUD. IS IT A SPEAKER?"); toast_t = 5.f; }
+}
+
 static void enter_catch(void)
 {
+    listen = LISTEN_OFF;
     catch_open((float)acfg.rate);
     nlog("catch: takes are saved to %s", catch_save_dir());
     aud_muted = engine_muted();
@@ -782,12 +823,17 @@ static void enter_catch(void)
 
 static void leave_catch(int to)
 {
+    if (catch_listening()) { catch_listen(0); SDL_Delay(60); }
+    listen = LISTEN_OFF;
     aud_restore();
     catch_close();
     if (nrolls && roll_at > 0) say("%s IS IN YOUR RACK: SELECT + X, THEN Y SAVES IT", scratch_name);
     nrolls = roll_at = 0;
     mode = to;
 }
+
+/* the D-pad does what it does on side 2 */
+static int listening_fx(int st) { return listen == LISTEN_FX && catch_through() && (st == CATCH_READY || st == CATCH_REC); }
 
 static void catch_press(int b, double now)
 {
@@ -824,7 +870,9 @@ static void catch_press(int b, double now)
         toast_t = 0;
         if (catch_through()) aud_off();   /* back to side 1; the rack keeps its surprise */
         else aud_quiet();
+        catch_listen(0);
         catch_clear();                 /* A records the next one */
+        if (listen) listen_to(listen); /* back to hearing the world as you were */
         break;
     case B_START: {
         if (catch_through()) { aud_print(now); break; }
@@ -835,8 +883,8 @@ static void catch_press(int b, double now)
         else say("SAVING...");
         break; }
     case B_LEFT: case B_RIGHT:
-        if (st != CATCH_TAKE) break;
-        if (catch_through()) {         /* side 2: the previous / next patch */
+        if (st != CATCH_TAKE && !listening_fx(st)) break;
+        if (catch_through()) {         /* side 2, or listening through effects: the previous / next patch */
             aud_step(b == B_LEFT ? -1 : 1);
             start_repeat(b, now);
             break;
@@ -846,13 +894,14 @@ static void catch_press(int b, double now)
         start_repeat(b, now);
         break;
     case B_UP: case B_DOWN:            /* side 1: choose the IN or OUT marker; side 2: a surprise / the one before */
-        if (st != CATCH_TAKE) break;
+        if (st != CATCH_TAKE && !listening_fx(st)) break;
         rep_btn = -1;
         if (!catch_through()) catch_trim_select(!catch_trim_sel());
         else if (b == B_UP) aud_surprise();
         else aud_surprise_back();
         break;
     case B_Y: {                        /* flip the tape: side 1 is dry, side 2 goes through the effects */
+        if (st == CATCH_READY || st == CATCH_REC) { listen_next(); break; }
         if (st != CATCH_TAKE) break;
         int was_playing = catch_playing();
         rep_btn = -1;                  /* a held arrow does something else over there */
@@ -861,7 +910,13 @@ static void catch_press(int b, double now)
         aud_off();
         if (was_playing) catch_play_start();   /* keeps going, dry: an easy before / after */
         break; }
-    case B_L2: case B_R2: {            /* tape speed, on both sides */
+    case B_L2: case B_R2: {            /* the mic's gain; with a take, tape speed, on both sides */
+        if (st == CATCH_READY || st == CATCH_REC) {
+            if (!catch_gain_step(b == B_L2 ? -1 : 1)) say(b == B_L2 ? "THE MIC AS IT IS" : "THAT'S THE MOST GAIN");
+            else if (catch_gain_db() == 0) say("THE MIC AS IT IS");
+            else say("GAIN +%d DB", catch_gain_db());
+            break;
+        }
         if (st != CATCH_TAKE) break;
         static const char *HOW[CATCH_SPEEDS] = { "TWO OCTAVES DOWN", "AN OCTAVE AND A FIFTH DOWN", "AN OCTAVE DOWN", "A FIFTH DOWN",
                                                  "A FOURTH DOWN", "NORMAL SPEED", "A FIFTH UP", "AN OCTAVE UP" };
@@ -869,7 +924,12 @@ static void catch_press(int b, double now)
         if (catch_speed() == CATCH_NORMAL) say("NORMAL SPEED");
         else say("%s: %s", catch_speed_label(), HOW[catch_speed()]);
         break; }
-    case B_L1:                         /* turn the tape round */
+    case B_L1:                         /* the mic's low cut; with a take, turn the tape round */
+        if (st == CATCH_READY || st == CATCH_REC) {
+            catch_cut_next();
+            say(catch_cut() == CUT_RUMBLE ? "RUMBLE CUT: NO THUMPS" : catch_cut() == CUT_WIND ? "WIND CUT: NO DEEP WIND" : "LOW CUT OFF");
+            break;
+        }
         if (st != CATCH_TAKE) break;
         catch_flip_direction();
         say(catch_backwards() ? "BACKWARDS" : "FORWARDS");
@@ -1102,7 +1162,7 @@ static void repeat_tick(double now)
             if (rep_btn == B_RIGHT && pick_item < n - 1) pick_item++;
             rep_next = now + (rep_count < 4 ? 0.12 : 0.06);
         } else if (mode == M_CATCH && (rep_btn == B_LEFT || rep_btn == B_RIGHT)) {
-            if (catch_state() != CATCH_TAKE || catch_print_state() != PRINT_IDLE) { rep_btn = -1; break; }
+            if ((catch_state() != CATCH_TAKE && !listening_fx(catch_state())) || catch_print_state() != PRINT_IDLE) { rep_btn = -1; break; }
             if (catch_through()) {     /* side 2: through the patches, slowly enough to hear each one start */
                 aud_step(rep_btn == B_LEFT ? -1 : 1);
                 rep_next = now + 0.45;
@@ -1731,6 +1791,7 @@ int main(int argc, char **argv)
 
         if (mode == M_CATCH) {
             catch_poll(now);
+            listen_tick(&ui.a);
             aud_print_tick();
             {
                 char sm[160];
@@ -1753,6 +1814,15 @@ int main(int argc, char **argv)
             c.playing = catch_playing();
             c.mic = catch_has_mic();
             c.peaks = catch_peaks(&c.npeaks);
+            static float look[CATCH_LOOK_PEAKS];
+            if (c.state == CATCH_READY) { c.peaks = look; c.npeaks = catch_look(look); }
+            c.before = catch_before_peaks();
+            c.loud_at = catch_loud_marks();
+            c.loud = catch_too_loud();
+            c.take_loud = catch_take_loud();
+            c.listen = listen;
+            c.gain_db = catch_gain_db();
+            c.cut = catch_cut();
             c.through = catch_through();
             c.saved_dry = catch_take_saved();
             c.saved_fx = catch_print_saved(aud_tag());
