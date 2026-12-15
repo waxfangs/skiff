@@ -43,8 +43,6 @@ int  catch_input_adapter(void);
 int  catch_switch_input(void);         /* 1 switched, -1 no adapter, 0 not now (recording) */
 
 /* each take is made louder so its loudest moment is just under full */
-float catch_take_raised(void);         /* dB */
-int   catch_just_kept(float *db);      /* a new take was kept (asked once) */
 
 /* saving: the take goes to a CATCH folder at the top of the SD card as a WAV
  * (mono, 24-bit). It's written in the background so the screen doesn't stall. */

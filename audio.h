@@ -42,6 +42,7 @@ void audio_device_event(int added, int iscapture, unsigned id);
 void audio_stop(void);
 void audio_status(AudioStatus *s);
 void audio_hold_input(int on);              /* CATCH: close the live input and keep it closed */
+void audio_set_volume(float g);   /* the volume buttons on the adapter, 0..1, over everything */
 void audio_lock(void);
 void audio_unlock(void);
 

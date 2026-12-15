@@ -837,13 +837,19 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
         int n = c->npeaks;
         if (c->state == CATCH_TAKE) cap = n > 0 ? n : 1;
         dr_hline(dx + 4, dx + dw - 5, mid, OLED, 0.2f);
+        float zoom = 1.f;   /* a finished take fills the window; only the picture, not the sound */
+        if (c->state == CATCH_TAKE) {
+            float top = 0;
+            for (int k = 0; k < n; k++) if (c->peaks[k] > top) top = c->peaks[k];
+            if (top > 0.03f) zoom = 1.f / top; else zoom = 1.f / 0.03f;
+        }
         for (int px = 0; px < dw - 8; px++) {
             int a = (int)((long)px * cap / (dw - 8)), b = (int)((long)(px + 1) * cap / (dw - 8));
             if (a >= n) break;
             if (b <= a) b = a + 1;
             float pk = 0;
             for (int k = a; k < b && k < n; k++) if (c->peaks[k] > pk) pk = c->peaks[k];
-            float hgt = sqrtf(pk);   /* a gentle curve: quiet sounds show, the mic's hiss stays a thin line */
+            float hgt = sqrtf(pk * zoom);   /* a gentle curve: quiet sounds show, the mic's hiss stays a thin line */
             if (hgt > 1) hgt = 1;
             int hh = (int)(hgt * (dh / 2 - 16));
             int played = c->state == CATCH_TAKE && c->playing && px < (int)(c->play_pos * (dw - 8));
@@ -882,10 +888,8 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
             dr_text(dx + 26, dy + 10, t, 1, RED, 1.f);
         } else {
             char t[48];
-            char up[16] = "";
-            if (c->raised_db >= 1.f) snprintf(up, sizeof(up), "   +%d DB", (int)lrintf(c->raised_db));
-            if (c->trimmed) snprintf(t, sizeof(t), "TRIMMED  %.2f S OF %.1f S%s", c->trim_s, c->take_s, up);
-            else snprintf(t, sizeof(t), "TAKE  %.1f S%s%s%s", c->take_s, up, c->note && c->note[0] ? "   " : "", c->note ? c->note : "");
+            if (c->trimmed) snprintf(t, sizeof(t), "TRIMMED  %.2f S OF %.1f S", c->trim_s, c->take_s);
+            else snprintf(t, sizeof(t), "TAKE  %.1f S%s%s", c->take_s, c->note && c->note[0] ? "   " : "", c->note ? c->note : "");
             dr_text(dx + 10, dy + 10, t, 1, OLED, 0.9f);
             if (c->playing) dr_text_r(dx + dw - 10, dy + 10, "PLAYING", 1, WARM, 1.f);
             else if (c->saving) dr_text_r(dx + dw - 10, dy + 10, "SAVING...", 1, AMBER, 1.f);

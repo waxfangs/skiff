@@ -33,8 +33,6 @@ static int state = CATCH_READY;
 static volatile int is_open;
 static int filled_note;
 static char err[160], note[64];
-static float raised_db;                /* how much the last take was made louder */
-static int raised_note;
 
 /* saving, on its own thread */
 static SDL_Thread *saver;
@@ -57,7 +55,7 @@ static int fade_left, fading_out;
 /* The level, on the Brick's own codec (sunxi): first the mic's preamp
  * (MIC1/MIC2 gain, 0..31), then past that the digital boost (ADC volume,
  * raised in steps above where the system had it). -1: no control here.
- * The adapter has no level here; its takes are made louder afterwards. */
+ * The adapter has no level here: it is set on the mic. */
 #define BOOST_STEP 8
 static int gain = -1, pre_max = 31, gain_max = 31;
 static int pre_before = -1, adc_before = -1, adc_max = 255;
@@ -358,8 +356,6 @@ float catch_play_pos(void) { return take_n > 0 ? (float)(play_at / take_n) : 0.f
 const char *catch_mic_error(void) { return err; }
 const char *catch_mic_note(void) { return note; }
 const float *catch_peaks(int *n) { *n = __atomic_load_n(&npeaks, __ATOMIC_ACQUIRE); return peaks; }
-float catch_take_raised(void) { return raised_db; }
-int catch_just_kept(float *db) { int k = raised_note; raised_note = 0; if (db) *db = raised_db; return k; }
 int catch_just_filled(void) { int f = filled_note; filled_note = 0; return f; }
 
 /* ---------- recording ---------- */
@@ -398,16 +394,8 @@ static void keep_take(void)
         sum += x;
     }
     float dc = n > 0 ? (float)(sum / n) : 0.f;
-    float pk = 0;
-    for (int i = 0; i < n; i++) { take[i] -= dc; if (fabsf(take[i]) > pk) pk = fabsf(take[i]); }
-    /* made louder: the loudest moment goes to just under full (-1 dB), at most +36 dB,
-     * so near-silence isn't blown up into pure hiss */
-    float g = pk > 1e-6f ? 0.891f / pk : 1.f;
-    if (g > 63.1f) g = 63.1f;
-    if (g < 1.f) g = 1.f;
-    for (int i = 0; i < n; i++) take[i] *= g;
-    raised_db = 20.f * log10f(g);
-    raised_note = 1;
+    for (int i = 0; i < n; i++) take[i] -= dc;
+    /* the level stays as it was recorded */
     snprintf(note, sizeof(note), "%s", side == 0 ? "LEFT SIDE" : side == 1 ? "RIGHT SIDE" : "BOTH SIDES");
     /* the waveform, from the kept take */
     int per = rate / CATCH_PEAKS_PER_S, np = 0;
@@ -420,7 +408,7 @@ static void keep_take(void)
     take_n = n;
     trim_a = 0; trim_b = n; trim_sel = 0;   /* a new take starts untrimmed */
     take_id++;                         /* a new take: not on the card yet */
-    nlog("catch: take %.1f s, %s, %s, raised %+.1f dB", n / (double)rate, input_adapter ? "adapter" : "brick mic", note, raised_db);
+    nlog("catch: take %.1f s, %s, %s", n / (double)rate, input_adapter ? "adapter" : "brick mic", note);
 }
 
 void catch_stop(void)

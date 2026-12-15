@@ -17,13 +17,14 @@
 #include "battery.h"
 #include "linemix.h"
 #include "volmon.h"
+#include "volkeys.h"
 #include "view.h"
 #include "platform.h"
 #include "warp.h"
 #include "mictest.h"
 #include "catch.h"
 
-#define VERSION "3.7.0"
+#define VERSION "3.8.0"
 
 enum { B_UP, B_DOWN, B_LEFT, B_RIGHT, B_A, B_B, B_X, B_Y,
        B_L1, B_R1, B_L2, B_R2, B_START, B_SELECT, B_MENU, B_COUNT };
@@ -70,6 +71,8 @@ static double clock_now(void) { return (double)(SDL_GetPerformanceCounter() - pe
 static int cur_patch = 0, brightness = 2, input_mode = INPUT_AUTO;
 static int line_out;   /* LINE OUT: the adapter at full level, for an iPad or recorder */
 static float trim_db = 0, level_db = 0, patch_level = 0;
+#define VOL_STEPS 20
+static int adapter_vol = VOL_STEPS;   /* the volume buttons, on the adapter: 0..VOL_STEPS */
 static int state_dirty;
 static double state_save_at;
 
@@ -164,6 +167,7 @@ static void save_state(void)
     fprintf(f, "patch %d\ntrim %.1f\nlevel %.1f\npatch_level %.1f\ninput %d\nbrightness %d\nline_out %d\noutput %s\n", cur_patch + 1, trim_db, level_db, patch_level, input_mode, brightness, line_out, audio_output_pref());
     fprintf(f, "view_style %d\nview_palette %d\nview_drift %d\n", view_style, view_palette, view_drift);
     fprintf(f, "warp_mode %d\n", warp_mode());
+    fprintf(f, "adapter_vol %d\n", adapter_vol);
     fx_favs_write(f);
     SlotSpec spec[NSLOTS];
     engine_get(spec);
@@ -200,6 +204,7 @@ static int load_state(void)
         else if (!strcmp(k, "input")) input_mode = (int)v;
         else if (!strcmp(k, "brightness")) brightness = (int)v;
         else if (!strcmp(k, "line_out")) line_out = v != 0;
+        else if (!strcmp(k, "adapter_vol")) adapter_vol = v < 0 ? 0 : v > VOL_STEPS ? VOL_STEPS : (int)v;
         else if (!strcmp(k, "warp_mode")) warp_set_mode((int)v);
         else if (!strcmp(k, "view_style")) view_style = (int)v;
         else if (!strcmp(k, "view_palette")) view_palette = (int)v;
@@ -600,7 +605,7 @@ static void catch_press(int b, double now)
             break;
         }
         if (catch_gain(NULL, NULL) < 0) {
-            say(catch_input_adapter() ? "NO LEVEL FOR THE ADAPTER: TAKES ARE MADE LOUDER AFTER" : "THIS SYSTEM HAS NO MIC LEVEL");
+            say(catch_input_adapter() ? "NO LEVEL FOR THE ADAPTER: SET IT ON YOUR MIC" : "THIS SYSTEM HAS NO MIC LEVEL");
             break;
         }
         catch_gain_step(b == B_UP ? 1 : -1);
@@ -1305,6 +1310,7 @@ int main(int argc, char **argv)
 
     double last = clock_now();
     if (volume_popup) volmon_start();
+    volkeys_open();
     last_input_t = last;
     UiState ui;
     memset(&ui, 0, sizeof(ui));
@@ -1461,10 +1467,6 @@ int main(int argc, char **argv)
                 else if (sv < 0) say("COULDN'T SAVE: %s", sm);
             }
             if (catch_just_filled()) say("%d SECONDS IS THE MOST: STOPPED AND KEPT", CATCH_MAX_S);
-            else {
-                float rdb;
-                if (catch_just_kept(&rdb) && rdb >= 1.f) say("MADE LOUDER: +%d DB", (int)lrintf(rdb));
-            }
             CatchUi c;
             memset(&c, 0, sizeof(c));
             static float shown_lv;
@@ -1483,7 +1485,6 @@ int main(int argc, char **argv)
             static double adapter_check;
             if (now >= adapter_check) { adapter_seen = catch_adapter_present(); adapter_check = now + 1.0; }
             c.adapter_present = adapter_seen;
-            c.raised_db = catch_take_raised();
             c.peaks = catch_peaks(&c.npeaks);
             c.error = catch_mic_error();
             c.note = catch_mic_note();
@@ -1519,13 +1520,32 @@ int main(int argc, char **argv)
                 screen_tabs(fb, 2, vis_bar);
             }
         }
-        {   /* the volume cue: in quickly, held while the volume moves, then fades away */
+        {   /* the volume buttons. On the adapter SKIFF turns its own output (the
+             * system can't); LINE OUT stays fixed; the speaker is the system's job. */
             static int vpct, vmute;
             static double vshow = -10;
-            if (volmon_changed(&vpct, &vmute)) vshow = now;
+            AudioStatus as;
+            audio_status(&as);
+            int adapter = as.out_ok && !strcmp(as.out_label, "ADAPTER") && volkeys_found();
+            int steps = volkeys_poll(now), sp, sm;
+            int sys = volmon_changed(&sp, &sm);
+            if (adapter && !line_out) {
+                if (steps) {
+                    int v = adapter_vol + steps;
+                    adapter_vol = v < 0 ? 0 : v > VOL_STEPS ? VOL_STEPS : v;
+                    vpct = adapter_vol * 100 / VOL_STEPS; vmute = 0; vshow = now;
+                    mark_dirty();
+                }
+                float k = (float)adapter_vol / VOL_STEPS;
+                audio_set_volume(k * k);
+            } else {
+                audio_set_volume(1.f);
+                if (adapter && steps) say("LINE OUT: VOLUME IS FIXED. SEL+Y TO CHANGE OUTPUT");
+                else if (!adapter && sys) { vpct = sp; vmute = sm; vshow = now; }
+            }
             double age = now - vshow;
             float va = age < 0.12 ? (float)(age / 0.12) : age < 1.6 ? 1.f : age < 2.0 ? (float)((2.0 - age) / 0.4) : 0.f;
-            screen_volume(fb, vpct, vmute, va);
+            if (volume_popup) screen_volume(fb, vpct, vmute, va);
         }
         {
             char rd[24];
@@ -1544,6 +1564,7 @@ int main(int argc, char **argv)
     save_state();
     if (exit_code == 10) { splash_t0 = clock_now() - 3.0; splash_frame("POWERING OFF"); SDL_Delay(600); }
     volmon_stop();
+    volkeys_close();
     audio_stop();
     engine_shutdown();
     free(fb);

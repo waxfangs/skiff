@@ -32,6 +32,8 @@ static volatile int hold_in;          /* CATCH has the mic: the live input stays
 
 /* CATCH: the output crossfades between the rack and CATCH's take over ~20 ms */
 static float catch_mix;
+static volatile float volume = 1.f;   /* the volume buttons, on the adapter */
+static float volume_now = 1.f;
 static float cb_l[MAX_FRAMES_DECL], cb_r[MAX_FRAMES_DECL];
 
 /* single-producer single-consumer ring of interleaved stereo frames */
@@ -267,7 +269,11 @@ static void playback_cb(void *ud, Uint8 *stream, int len)
     } else
         engine_process(buf_l, buf_r, frames);
 
-    for (int i = 0; i < frames; i++) { out[2 * i] = buf_l[i]; out[2 * i + 1] = buf_r[i]; }
+    float want = volume;
+    for (int i = 0; i < frames; i++) {
+        volume_now += (want - volume_now) * 0.002f;   /* glides, so a step never clicks */
+        out[2 * i] = buf_l[i] * volume_now; out[2 * i + 1] = buf_r[i] * volume_now;
+    }
     for (int i = frames * 2; i < len / (int)sizeof(float); i++) out[i] = 0.f;
 
     double spent = (double)(SDL_GetPerformanceCounter() - t0) / (double)SDL_GetPerformanceFrequency();
@@ -588,6 +594,8 @@ void audio_status(AudioStatus *s)
     (void)chunk;
     s->latency_ms = (float)(2 * in_frames + 2 * out_frames + 256 + cushion) * 1000.f / (float)rate;
 }
+
+void audio_set_volume(float g) { volume = g; }
 
 void audio_lock(void) { if (out_dev) SDL_LockAudioDevice(out_dev); }
 void audio_unlock(void) { if (out_dev) SDL_UnlockAudioDevice(out_dev); }

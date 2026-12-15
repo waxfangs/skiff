@@ -284,6 +284,9 @@ top and fades away, like the one in Knulli's menus. Knulli handles those
 buttons itself, so SKIFF watches the volume instead; skiff-log.txt notes
 which volume it found to follow. Turn it off with volume_popup = 0 in
 controls.cfg.
+With the output on ADAPTER the system can't turn the sound down, so SKIFF
+does it itself with the same buttons (20 steps, remembered). LINE OUT stays
+at a fixed level for recording.
 The battery level shows at the top right (+ while charging, amber when low).
 
 OUTPUT
@@ -337,9 +340,9 @@ input rests.
   Start       save the take
   X           new take (if this one isn't saved, press X twice)
   R1 or B     back to the rack (the take is kept until you record again)
-Nothing plays while recording, so there's no feedback. Each take is made
-louder so its loudest moment sits just under full volume (the amount shows
-as +DB). For good sound, plug a mic with a plain 3.5 mm plug into the
+Nothing plays while recording, so there's no feedback. A take keeps the
+level it was recorded at (the waveform is zoomed to fill the screen, but the
+sound isn't changed). For good sound, plug a mic with a plain 3.5 mm plug into the
 adapter's pink jack (Y switches to it) and headphones into the other; its
 level is set on the mic. When you leave CATCH, the Brick's own mic settings
 go back to how they were.

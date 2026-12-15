@@ -137,7 +137,7 @@ int main(void)
         CatchUi c;
         memset(&c, 0, sizeof(c));
         c.t = 3.0; c.state = CATCH_TAKE; c.level = 0.02f; c.take_s = 12.4f;
-        c.gain = -1; c.adapter = 1; c.adapter_present = 1; c.raised_db = 6.f;
+        c.gain = -1; c.adapter = 1; c.adapter_present = 1;
         c.peaks = pk; c.npeaks = 620; c.note = "BOTH SIDES";
         c.trim_a = 0.09f; c.trim_b = 0.62f; c.trim_sel = 0; c.trimmed = 1; c.trim_s = 6.57f;
         c.playing = 1; c.play_pos = 0.3f;

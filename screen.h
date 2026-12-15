@@ -50,7 +50,6 @@ typedef struct {
     int gain, gain_max;     /* gain -1: no control (or the adapter) */
     int boost_from;         /* above this the level is the digital boost */
     int adapter, adapter_present;   /* recording from the adapter's mic jack / one is plugged in */
-    float raised_db;        /* how much the take was made louder */
     const float *peaks;
     int npeaks;
     const char *error, *note;
