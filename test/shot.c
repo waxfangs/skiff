@@ -165,6 +165,16 @@ int main(void)
         c.toast = "SAVED: CATCH/catch_1215_01_fx07.wav"; c.toast_a = 1;
         screen_catch(fb, &c);
         save("catch_print_saved", fb);
+        c.toast_a = 0; c.through = 0; c.saved = 0; c.trim_sel = 0;
+        screen_catch(fb, &c); save("catch_edit", fb);
+        c.state = CATCH_REC; c.rec_s = 23.4f; c.level = 0.25f;
+        screen_catch(fb, &c); save("catch_rec", fb);
+        c.level = 1.f;
+        screen_catch(fb, &c); save("catch_loud", fb);
+        c.state = CATCH_READY; c.level = 0.02f; c.npeaks = 0;
+        screen_catch(fb, &c); save("catch_ready", fb);
+        c.state = CATCH_NOMIC; c.mic = 0; c.level = 0;
+        screen_catch(fb, &c); save("catch_nomic", fb);
     }
     free(fb);
     return 0;

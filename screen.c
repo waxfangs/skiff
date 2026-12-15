@@ -790,29 +790,107 @@ void screen_tabs(uint32_t *fb, int which, float a)
 }
 
 /* ---------- CATCH ---------- */
+/* A tape recorder in the same case as the rack: reels, a VU meter and the
+ * waveform, built from the rack's own parts. */
+
+static float fall(float shown, float now, float dt, float rate);
+
+
+/* a tape reel: the wound tape, then a plain metal flange with three windows */
+static float reel_ang[97][97];   /* the angle of each dot round the middle, worked out once */
+static void reel(float cx, float cy, float r, float pack, float ang)
+{
+    if (reel_ang[48][0] == 0.f) for (int j = -48; j <= 48; j++) for (int i = -48; i <= 48; i++) reel_ang[j + 48][i + 48] = atan2f((float)j, (float)i);
+    dr_disc(cx + 2, cy + 3, r, col(0, 0, 0), 0.5f);
+    dr_disc(cx, cy, r, col(26, 26, 28), 1.f);
+    dr_disc(cx, cy, r * (0.36f + 0.5f * pack), col(98, 60, 40), 1.f);
+    for (float q = r * 0.42f; q < r * (0.34f + 0.5f * pack); q += 4.f) dr_ring(cx, cy, q, col(60, 34, 22), 0.5f);
+    for (int j = (int)-r - 1; j <= (int)r + 1; j++)
+        for (int i = (int)-r - 1; i <= (int)r + 1; i++) {
+            float d = sqrtf((float)(i * i + j * j));
+            if (d > r) continue;
+            float w = fabsf(remainderf(reel_ang[j + 48][i + 48] - ang, 2.f * PI_ / 3.f));
+            if (d > r * 0.32f && d < r * 0.86f && (0.74f - w) * d > 0.f) continue;   /* a window */
+            dr_px((int)cx + i, (int)cy + j, d > r - 1.5f ? col(120, 122, 128) : col(178, 180, 186), 1.f);
+        }
+    dr_ring(cx, cy, r * 0.32f, col(96, 98, 104), 0.7f);
+    dr_disc(cx, cy, r * 0.17f, col(60, 62, 66), 1.f);
+    for (int k = 0; k < 3; k++) { float a = ang + (float)k * 2.f * PI_ / 3.f; dr_line(cx, cy, cx + cosf(a) * r * 0.15f, cy + sinf(a) * r * 0.15f, col(220, 222, 228), 1.f, 1.4f); }
+}
 
 void screen_catch(uint32_t *fb, const CatchUi *c)
 {
     dr_target(fb);
     if (bg) memcpy(fb, bg, sizeof(uint32_t) * SCR_W * SCR_H);
     else draw_case();
-    dr_blend(0, 0, SCR_W, SCR_H, col(0, 0, 0), 0.55f);
-    const Style *st = &RS[UTIL];
-    int x = 18, y = 10, w = SCR_W - 36, h = 322;
-    big_module(x, y, w, h, st, "CATCH", 2);
-
-    /* the four steps: CAPTURE, EDIT and SAVE so far (EDIT and SAVE light once there's a take, SAVE green once it's saved) */
+    int rec = c->state == CATCH_REC, take = c->state == CATCH_TAKE;
+    int printing = c->print != PRINT_IDLE;   /* saving with effects */
+    const Col VFD = { 255, 190, 110 };
+    /* the top, like the RACK's: a glass window, then the four steps with one light on */
+    dr_blend(0, 0, SCR_W, 33, col(14, 14, 16), 1.f);
+    dr_round(6, 3, 244, 27, 4, col(6, 8, 9), 1.f);
+    dr_round_line(6, 3, 244, 27, 4, col(60, 62, 66), 1.f);
+    const char *nm = take && c->through ? (c->through_name ? c->through_name : "") : "CATCH";
+    char nb[40]; snprintf(nb, sizeof(nb), "%s", nm);
+    while (nb[0] && dr_text_w(nb, 2) > 226) nb[strlen(nb) - 1] = 0;
+    glow_text(14, 9, nb, 2, VFD, 1.f);
     static const char *STEP[4] = { "CAPTURE", "EDIT", "EFFECTS", "SAVE" };
-    int sw = 96, sx = SCR_W / 2 - (4 * sw + 3 * 8) / 2;
+    int here = !take ? 0 : printing || c->saved || c->saving ? 3 : c->through ? 2 : 1;
     for (int i = 0; i < 4; i++) {
-        int bx = sx + i * (sw + 8), on = i == 0 || ((i == 1 || i == 3) && c->state == CATCH_TAKE) || (i == 2 && c->through && c->state == CATCH_TAKE);
-        Col pc = i == 3 && c->saved ? GREEN : ORANGE;
-        dr_round(bx, y + 34, sw, 15, 7, on ? pc : col(50, 51, 56), on ? 1.f : 0.8f);
-        dr_text_c(bx + sw / 2, y + 38, STEP[i], 1, on ? col(30, 20, 10) : GREY, on ? 1.f : 0.6f);
+        int sx = 290 + i * 63;
+        led((float)sx, 9, (i == 0 && rec) || (i == 3 && printing) ? RED : i == 3 && c->saved ? GREEN : AMBER, i == here ? 1.f : 0.f);
+        dr_text_c(sx, 19, STEP[i], 1, i == here ? SILK : GREY, i == here ? 1.f : 0.6f);
     }
+    /* one wide module between the rails */
+    Style st = { { 196, 198, 200 }, { 20, 20, 22 }, { 210, 212, 216 }, { 230, 80, 60 }, 1 };
+    int x = X0, y = MOD_Y, w = SCR_W - 2 * X0, h = MOD_H;
+    faceplate(x, y, w, h, &st);
+    dr_blend(x + 1, y + 3, w - 2, 14, col(22, 22, 24), 1.f);
+    dr_blend(x + 1, y, w - 2, 3, st.accent, 0.9f);
+    dr_text_c(SCR_W / 2, y + 7, "TAPE RECORDER", 1, col(240, 240, 240), 1.f);
+    for (int k = 0; k < 4; k++) { screw((float)(x + 7 + k * 156), CASE_TOP + 6.f); screw((float)(x + 7 + k * 156), RAIL_B + 6.f); }
+    /* the deck */
+    int ty = y + 23, th = 100;
+    dr_round(x + 8, ty, w - 16, th, 4, col(44, 45, 49), 1.f);
+    dr_round_line(x + 8, ty, w - 16, th, 4, col(14, 14, 16), 1.f);
+    /* the tape winds from left to right: the minute while recording, the take while it plays */
+    float p = rec ? c->rec_s / CATCH_MAX_S : printing ? c->print_pos : take && c->playing ? c->play_pos : 0.f;
+    p = p < 0 ? 0 : p > 1 ? 1 : p;
+    static float turn, heard;   /* the reels only turn while something's running */
+    static double last_t;
+    float dt = (float)(c->t - last_t);
+    last_t = c->t;
+    if (dt < 0 || dt > 0.2f) dt = 0;
+    if (rec || (take && c->playing) || printing) turn = fmodf(turn + dt * 1.4f, 2.f * PI_);
+    float r = 44, lx = x + 64.f, rx = x + w - 64.f, ry = ty + 49.f;
+    float hy = ty + 84.f, g0 = SCR_W / 2 - 58.f, g1 = SCR_W / 2 + 58.f;
+    reel(lx, ry, r, 1.f - 0.85f * p, turn + 0.5f);
+    reel(rx, ry, r, 0.15f + 0.85f * p, turn + 1.f);
+    Col tape = col(128, 80, 54);
+    dr_line(lx + 18, ry + 40, g0, hy + 4, tape, 1.f, 2); dr_line(g0, hy + 4, g1, hy + 4, tape, 1.f, 2); dr_line(g1, hy + 4, rx - 18, ry + 40, tape, 1.f, 2);
+    for (int k = 0; k < 2; k++) { dr_disc(k ? g1 : g0, hy, 4.5f, col(178, 180, 186), 1.f); dr_disc(k ? g1 : g0, hy, 1.6f, col(30, 30, 32), 1.f); }
+    dr_round(SCR_W / 2 - 18, (int)hy - 7, 36, 12, 2, col(160, 162, 168), 1.f);
+    dr_vline(SCR_W / 2, (int)hy - 5, (int)hy + 2, col(40, 40, 44), 1.f);
+    /* the needle: the mic, or the take while it plays */
+    float now = take ? 0.f : c->level;
+    if (take && c->playing && c->npeaks > 0) {
+        int k = (int)(c->play_pos * (float)c->npeaks);
+        now = c->peaks[k < 0 ? 0 : k >= c->npeaks ? c->npeaks - 1 : k];
+    }
+    heard = fall(heard, now, dt, 6.f);
+    float lv = heard > 1e-5f ? (20.f * log10f(heard) + 60.f) / 60.f : 0.f;
+    lv = lv < 0 ? 0 : lv > 1 ? 1 : lv;
+    vu(SCR_W / 2 - 45, ty + 10, 90, 46, c->state == CATCH_NOMIC ? 0.f : lv);
+    dr_blend(SCR_W / 2 - 46, ty + 57, 92, 9, col(44, 45, 49), 1.f);   /* hides the needle's pivot */
+    dr_text_c(SCR_W / 2, ty + 43, "VU", 1, col(70, 60, 48), 1.f);
+    led(SCR_W / 2 + 74.f, ty + 16.f, RED, rec || printing ? 0.6f + 0.4f * sinf((float)c->t * 5.f) : 0.f);
+    dr_text_c(SCR_W / 2 + 74, ty + 24, "REC", 1, GREY, 0.9f);
+    led(SCR_W / 2 - 74.f, ty + 16.f, GREEN, c->mic && c->state != CATCH_NOMIC ? 1.f : 0.f);
+    dr_text_c(SCR_W / 2 - 74, ty + 24, "MIC", 1, GREY, 0.9f);
+    if (!take && c->level >= 0.99f && c->state != CATCH_NOMIC) dr_text_c(SCR_W / 2, ty + 63, "TOO LOUD - MOVE THE MIC BACK", 1, RED, 1.f);
 
     /* the display: the waveform, or what the mic hears */
-    int dx = x + 22, dy = y + 60, dw = w - 44, dh = 150;
+    int dx = x + 10, dy = ty + th + 8, dw = w - 20, dh = 132;
     oled(dx, dy, dw, dh);
     int mid = dy + dh / 2 + 6;   /* a line at the top for the label */
     char big[48] = "", small[64] = "";
@@ -904,45 +982,22 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
         dr_text_c(SCR_W / 2, mid + 14, small, 1, OLED, 0.8f);
     }
 
-    /* the mic's level and gain */
-    int my = dy + dh + 16, mx = dx, mw = dw;
-    int printing = c->print != PRINT_IDLE;   /* saving with effects: the bar shows how far it's got */
-    dr_text(mx, my - 1, printing ? "SAVE" : "IN", 1, GREY, 0.9f);
-    int bx = mx + 30, bw = mw - 30;
-    dr_round(bx, my - 3, bw, 12, 4, col(12, 12, 14), 1.f);
-    float lv = c->level > 1e-5f ? (20.f * log10f(c->level) + 60.f) / 60.f : 0.f;
-    if (lv < 0) lv = 0;
-    if (lv > 1) lv = 1;
-    if (printing) {
-        int lw = (int)(bw * c->print_pos);
-        if (lw > 5) dr_round(bx, my - 3, lw, 12, 4, ORANGE, 0.95f);
-    } else if (c->state != CATCH_NOMIC && lv > 0.01f) {
-        Col lc = c->level >= 0.99f ? RED : lv > 0.8f ? AMBER : GREEN;
-        int lw = (int)(bw * lv);
-        dr_round(bx, my - 3, lw < 6 ? 6 : lw, 12, 4, lc, 0.95f);
-    }
-    if (printing)
-        dr_text_c(SCR_W / 2, my + 16, c->print >= PRINT_TAIL ? "WAITING FOR THE ECHOES TO FADE, 15 S AT MOST" : "THE RIGHT STICK (WARP) IS RECORDED TOO", 1, ORANGE, 0.85f);
-    else if (c->level >= 0.99f && c->state != CATCH_NOMIC) dr_text_c(SCR_W / 2, my + 16, "TOO LOUD - MOVE THE MIC BACK", 1, RED, 1.f);
-    else if (c->state == CATCH_REC) dr_text_c(SCR_W / 2, my + 16, "NOTHING PLAYS WHILE RECORDING", 1, GREY, 0.8f);
-    else if (c->state == CATCH_TAKE)
-        dr_text_c(SCR_W / 2, my + 16, c->trim_sel ? G_LEFT G_RIGHT " MOVES THE END MARKER" : G_LEFT G_RIGHT " MOVES THE START MARKER", 1, ORANGE, 0.85f);
-
     /* the bottom */
     UiState u;
     memset(&u, 0, sizeof(u));
     u.t = c->t;
     u.toast = c->toast;
     u.toast_a = c->toast_a;
-    const char *desc = c->state == CATCH_REC ? "" : c->mic ? "INPUT: ADAPTER MIC JACK" : "NO ADAPTER: PLUG IT IN TO RECORD";
+    const char *desc = c->state == CATCH_REC ? "NOTHING PLAYS WHILE RECORDING" : c->mic ? "INPUT: ADAPTER MIC JACK" : "NO ADAPTER: PLUG IT IN TO RECORD";
     char thru[80];
     if (c->state == CATCH_TAKE) {
-        if (c->through) snprintf(thru, sizeof(thru), "EFFECTS: %s", c->through_name ? c->through_name : "");
+        if (printing) snprintf(thru, sizeof(thru), "%s", c->print >= PRINT_TAIL ? "WAITING FOR THE ECHOES TO FADE, 15 S AT MOST" : "THE RIGHT STICK (WARP) IS RECORDED TOO");
+        else if (c->through) snprintf(thru, sizeof(thru), "EFFECTS ON - " G_LEFT G_RIGHT " MOVES THE %s MARKER", c->trim_sel ? "END" : "START");
         else snprintf(thru, sizeof(thru), "DRY - Y FOR EFFECTS, L2 R2 TRY PATCHES");
         desc = thru;
     }
     const char *keys = printing ? "B CANCEL" : c->state == CATCH_REC ? "A STOP" : c->state == CATCH_NOMIC ? "R1 BACK TO THE RACK" :
-        c->state == CATCH_TAKE ? c->through ? "A PLAY   L2 R2 PATCH   Y DRY   START SAVE   X NEW" : "A PLAY  Y FX  " G_LEFT G_RIGHT G_UP G_DOWN " TRIM  X NEW  START SAVE" : "A RECORD";
+        c->state == CATCH_TAKE ? c->through ? "A PLAY   L2 R2 PATCH   Y DRY   START SAVE   X NEW" : "A PLAY   Y FX   " G_LEFT G_RIGHT G_UP G_DOWN " TRIM   X NEW   START SAVE" : "A RECORD";
     footer(&u, desc, keys);
     finish(c->brightness);
 }

@@ -340,6 +340,11 @@ plain 3.5 mm plug into the adapter's pink jack and headphones into the
 other; its level is set on the mic. CATCH uses only this mic, not the
 Brick's built-in one.
 
+CATCH looks like a tape recorder in the rack's case. The reels turn while it
+records or plays, and the tape winds from left to right: when the right reel
+is full, the 60 seconds are up. The needle shows the mic, or the take while it
+plays. The four lights at the top show which step you're on.
+
 TRIMMING
 After a take, two markers sit at its edges: START and END. Up / Down picks
 one (it turns orange) and Left / Right slides it. What's outside them goes
