@@ -808,12 +808,13 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
     int x = 18, y = 10, w = SCR_W - 36, h = 322;
     big_module(x, y, w, h, st, "CATCH", 2);
 
-    /* the four steps; this stage only has the first */
+    /* the four steps: CAPTURE and SAVE so far (SAVE lights once there's a take, green once it's saved) */
     static const char *STEP[4] = { "CAPTURE", "EDIT", "EFFECTS", "SAVE" };
     int sw = 96, sx = SCR_W / 2 - (4 * sw + 3 * 8) / 2;
     for (int i = 0; i < 4; i++) {
-        int bx = sx + i * (sw + 8), on = i == 0;
-        dr_round(bx, y + 34, sw, 15, 7, on ? ORANGE : col(50, 51, 56), on ? 1.f : 0.8f);
+        int bx = sx + i * (sw + 8), on = i == 0 || (i == 3 && c->state == CATCH_TAKE);
+        Col pc = i == 3 && c->saved ? GREEN : ORANGE;
+        dr_round(bx, y + 34, sw, 15, 7, on ? pc : col(50, 51, 56), on ? 1.f : 0.8f);
         dr_text_c(bx + sw / 2, y + 38, STEP[i], 1, on ? col(30, 20, 10) : GREY, on ? 1.f : 0.6f);
     }
 
@@ -866,6 +867,9 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
             snprintf(t, sizeof(t), "TAKE  %.1f S%s%s%s", c->take_s, up, c->note && c->note[0] ? "   " : "", c->note ? c->note : "");
             dr_text(dx + 10, dy + 10, t, 1, OLED, 0.9f);
             if (c->playing) dr_text_r(dx + dw - 10, dy + 10, "PLAYING", 1, WARM, 1.f);
+            else if (c->saving) dr_text_r(dx + dw - 10, dy + 10, "SAVING...", 1, AMBER, 1.f);
+            else if (c->saved) dr_text_r(dx + dw - 10, dy + 10, "SAVED", 1, GREEN, 1.f);
+            else dr_text_r(dx + dw - 10, dy + 10, "NOT SAVED", 1, GREY, 0.7f);
         }
     }
     if (big[0]) {
@@ -908,7 +912,7 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
     if (c->state == CATCH_REC) snprintf(keys, sizeof(keys), "A STOP");
     else if (c->state == CATCH_NOMIC) snprintf(keys, sizeof(keys), "%sR1 BACK TO THE RACK", can_y ? "Y INPUT   " : "");
     else snprintf(keys, sizeof(keys), "%s%s%s",
-                  c->state == CATCH_TAKE ? "A PLAY/STOP   X RECORD AGAIN" : "A RECORD",
+                  c->state == CATCH_TAKE ? "A PLAY/STOP   X NEW TAKE   START SAVE" : "A RECORD",
                   c->gain >= 0 ? "   " G_UP G_DOWN " LEVEL" : "",
                   can_y ? "   Y INPUT" : "");
     footer(&u, desc, keys);

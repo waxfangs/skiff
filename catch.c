@@ -5,6 +5,11 @@
 #include <string.h>
 #include <ctype.h>
 #include <math.h>
+#include <errno.h>
+#include <time.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/stat.h>
 #include "catch.h"
 #include "audio.h"
 #include "log.h"
@@ -30,6 +35,14 @@ static int filled_note;
 static char err[160], note[64];
 static float raised_db;                /* how much the last take was made louder */
 static int raised_note;
+
+/* saving, on its own thread */
+static SDL_Thread *saver;
+static volatile int saving;
+static volatile int save_result;       /* 1 saved, -1 failed: waiting to be asked */
+static int take_id, saved_id = -1;     /* which take is on the card */
+static char save_dir[256], save_msg[160];
+static void wait_saver(void);
 
 /* playback, on the output thread */
 static volatile int playing;
@@ -303,6 +316,7 @@ void catch_open(float r)
 void catch_close(void)
 {
     if (!is_open) return;
+    wait_saver();
     if (state == CATCH_REC) catch_stop();
     audio_lock();
     playing = 0;
@@ -348,6 +362,7 @@ int catch_just_filled(void) { int f = filled_note; filled_note = 0; return f; }
 void catch_record(void)
 {
     if (!mic || state == CATCH_REC) return;
+    wait_saver();                      /* the take being saved stays as it is until it's on the card */
     audio_lock();
     playing = 0;
     audio_unlock();
@@ -398,6 +413,7 @@ static void keep_take(void)
     }
     npeaks = np;
     take_n = n;
+    take_id++;                         /* a new take: not on the card yet */
     nlog("catch: take %.1f s, %s, %s, raised %+.1f dB", n / (double)rate, input_adapter ? "adapter" : "brick mic", note, raised_db);
 }
 
@@ -421,6 +437,136 @@ void catch_poll(double now)
 {
     (void)now;
     if (state == CATCH_REC && raw_n >= max_frames) { filled_note = 1; catch_stop(); }
+}
+
+/* ---------- saving ---------- */
+
+static int is_dir(const char *p)
+{
+    struct stat sb;
+    return stat(p, &sb) == 0 && S_ISDIR(sb.st_mode);
+}
+
+/* The top of the SD card: /mnt/SDCARD on the stock TrimUI system, /userdata on
+ * Knulli. Anywhere else (or SKIFF_CATCH_DIR set), next to SKIFF. */
+static void find_save_dir(void)
+{
+    if (save_dir[0]) return;
+    const char *env = getenv("SKIFF_CATCH_DIR");
+    if (env && *env) { snprintf(save_dir, sizeof(save_dir), "%s", env); return; }
+    static const char *ROOTS[] = { "/mnt/SDCARD", "/userdata" };
+    for (int i = 0; i < 2; i++)
+        if (is_dir(ROOTS[i])) { snprintf(save_dir, sizeof(save_dir), "%s/CATCH", ROOTS[i]); return; }
+    snprintf(save_dir, sizeof(save_dir), "CATCH");
+}
+
+const char *catch_save_dir(void) { find_save_dir(); return save_dir; }
+
+static void put16(unsigned char *p, unsigned v) { p[0] = v & 255; p[1] = (v >> 8) & 255; }
+static void put32(unsigned char *p, unsigned v) { put16(p, v & 0xffff); put16(p + 2, v >> 16); }
+
+/* the take as a 24-bit mono WAV; written to a .tmp first, so a half-written
+ * file never carries the real name */
+static int write_wav(const char *path, const float *x, int n, int sr)
+{
+    char tmp[420];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    FILE *f = fopen(tmp, "wb");
+    if (!f) { snprintf(save_msg, sizeof(save_msg), "CAN'T WRITE TO THE CARD (%s)", strerror(errno)); return 0; }
+    unsigned data = (unsigned)n * 3;
+    unsigned char h[44];
+    memcpy(h, "RIFF", 4); put32(h + 4, 36 + data); memcpy(h + 8, "WAVEfmt ", 8);
+    put32(h + 16, 16); put16(h + 20, 1); put16(h + 22, 1);       /* PCM, one channel */
+    put32(h + 24, (unsigned)sr); put32(h + 28, (unsigned)sr * 3); put16(h + 32, 3); put16(h + 34, 24);
+    memcpy(h + 36, "data", 4); put32(h + 40, data);
+    int ok = fwrite(h, 1, 44, f) == 44;
+    unsigned char buf[4096 * 3];
+    for (int s = 0; ok && s < n; s += 4096) {
+        int m = n - s < 4096 ? n - s : 4096;
+        for (int i = 0; i < m; i++) {
+            float v = x[s + i];
+            if (v > 1.f) v = 1.f;
+            if (v < -1.f) v = -1.f;
+            long q = lrintf(v * 8388607.f);
+            buf[3 * i] = q & 255; buf[3 * i + 1] = (q >> 8) & 255; buf[3 * i + 2] = (q >> 16) & 255;
+        }
+        ok = fwrite(buf, 3, (size_t)m, f) == (size_t)m;
+    }
+    if (ok) ok = fflush(f) == 0 && fsync(fileno(f)) == 0;   /* really on the card, not just in memory */
+    if (fclose(f) != 0) ok = 0;
+    if (!ok) {
+        snprintf(save_msg, sizeof(save_msg), "%s", errno == ENOSPC ? "THE CARD IS FULL" : "WRITING FAILED");
+        remove(tmp);
+        return 0;
+    }
+    if (rename(tmp, path) != 0) { snprintf(save_msg, sizeof(save_msg), "WRITING FAILED"); remove(tmp); return 0; }
+    int d = open(save_dir, O_RDONLY);                      /* the new name, on the card too */
+    if (d >= 0) { fsync(d); close(d); }
+    return 1;
+}
+
+static int save_thread(void *ud)
+{
+    (void)ud;
+    int id = take_id, n = take_n, result = -1;
+    find_save_dir();
+    if (mkdir(save_dir, 0777) != 0 && errno != EEXIST) {
+        snprintf(save_msg, sizeof(save_msg), "CAN'T MAKE THE CATCH FOLDER (%s)", strerror(errno));
+    } else {
+        /* catch_MMDD_NN.wav: the date, then the next free number for that day */
+        time_t now = time(NULL);
+        struct tm tm;
+        localtime_r(&now, &tm);
+        char path[400], name[64];
+        int k;
+        for (k = 1; k < 1000; k++) {
+            snprintf(name, sizeof(name), "catch_%02d%02d_%02d.wav", tm.tm_mon + 1, tm.tm_mday, k);
+            snprintf(path, sizeof(path), "%s/%s", save_dir, name);
+            if (access(path, F_OK) != 0) break;
+        }
+        if (k >= 1000) snprintf(save_msg, sizeof(save_msg), "TOO MANY TAKES TODAY");
+        else if (write_wav(path, take, n, rate)) {
+            snprintf(save_msg, sizeof(save_msg), "%s", name);
+            saved_id = id;
+            result = 1;
+            nlog("catch: saved %s (%.1f s)", path, n / (double)rate);
+        }
+    }
+    if (result < 0) nlog("catch: saving failed: %s", save_msg);
+    __atomic_store_n(&save_result, result, __ATOMIC_RELEASE);
+    __atomic_store_n(&saving, 0, __ATOMIC_RELEASE);
+    return 0;
+}
+
+static void wait_saver(void)
+{
+    if (saver) { SDL_WaitThread(saver, NULL); saver = NULL; }
+}
+
+int catch_save(void)
+{
+    if (state != CATCH_TAKE || take_n <= 0) return 0;
+    if (saving) return -1;
+    if (saved_id == take_id) return 2;
+    wait_saver();
+    saving = 1;
+    save_result = 0;
+    saver = SDL_CreateThread(save_thread, "catch-save", NULL);
+    if (!saver) save_thread(NULL);     /* no thread: just do it here */
+    return 1;
+}
+
+int catch_saving(void) { return __atomic_load_n(&saving, __ATOMIC_ACQUIRE); }
+int catch_take_saved(void) { return take_n > 0 && saved_id == take_id; }
+
+int catch_just_saved(char *msg, int size)
+{
+    if (catch_saving()) return 0;
+    int r = __atomic_load_n(&save_result, __ATOMIC_ACQUIRE);
+    if (!r) return 0;
+    save_result = 0;
+    if (msg) snprintf(msg, (size_t)size, "%s", save_msg);
+    return r;
 }
 
 /* ---------- playback ---------- */

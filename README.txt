@@ -324,24 +324,32 @@ L1 and R1 move between them: from the rack, L1 goes to CATCH and R1 to
 VISUAL; the other shoulder brings you back. MENU changes the brightness.
 
 CATCH (in progress)
-CATCH records a sound with the Brick's built-in mic. Press L1 in the rack to
-tab over to it. While CATCH is open the rack goes quiet and the live input
-rests.
+CATCH records a sound with a mic and saves it as a sample. Press L1 in the
+rack to tab over to it. While CATCH is open the rack goes quiet and the live
+input rests.
   A           record; A again stops (up to 60 seconds)
-  Up / Down   the level - if the meter turns red, turn it down. Past 31
-              the Brick's digital BOOST takes over for even more.
-  Y           input: the Brick's own mic, or the adapter's mic jack
-              (shown when the adapter is plugged in)
+  Up / Down   the level (the Brick's own mic only) - if the meter turns
+              red, turn it down
+  Y           input: the adapter's mic jack, or the Brick's own mic
   A           after recording: play the take / stop
-  X           record again (the take is replaced)
+  Start       save the take
+  X           new take (if this one isn't saved, press X twice)
   R1 or B     back to the rack (the take is kept until you record again)
 Nothing plays while recording, so there's no feedback. Each take is made
 louder so its loudest moment sits just under full volume (the amount shows
-as +DB). The Brick's mic is small: get close to it. With the adapter, plug
-a mic with a plain 3.5 mm plug into the pink jack and headphones into the
-other; its level is set on the mic. When you leave CATCH, the Brick's own
-mic settings go back to how they were. Trimming, sending
-the take through your effects and saving it come next.
+as +DB). For good sound, plug a mic with a plain 3.5 mm plug into the
+adapter's pink jack (Y switches to it) and headphones into the other; its
+level is set on the mic. When you leave CATCH, the Brick's own mic settings
+go back to how they were.
+
+SAVING
+Start saves the take as a WAV (mono, 24-bit, 48 kHz) in a CATCH folder at
+the top of the SD card, named by the date and a number, like
+catch_1214_01.wav (December 14, the first of the day). Nothing is ever saved
+over. The screen shows SAVED (green) once it's on the card. To bring takes
+to an iPad or computer: turn the Brick off first, then take out the card
+and open the CATCH folder in Files. Trimming and sending the take through
+your effects come next.
 
 MIC TEST (for CATCH)
 SKIFF MIC TEST checks the Brick's built-in mic, nothing else. Unplug the

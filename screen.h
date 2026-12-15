@@ -54,6 +54,7 @@ typedef struct {
     const float *peaks;
     int npeaks;
     const char *error, *note;
+    int saved, saving;      /* this take is on the card / being written */
     const char *toast;
     float toast_a;
     int brightness;

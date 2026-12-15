@@ -1,5 +1,5 @@
-/* SKIFF - CATCH: record a sound with the Brick's built-in mic and play it back.
- * Stage 2 of CATCH (capture). Later stages add trimming, the effect chain and saving.
+/* SKIFF - CATCH: record a sound with a mic, play it back and save it as a WAV.
+ * Stage 3 of CATCH (capture and saving). Later stages add trimming and the effect chain.
  *
  * While CATCH is open it owns the output: SKIFF's rack is faded out, the live
  * input is let go (it may be the same mic) and nothing plays while recording,
@@ -45,6 +45,14 @@ int  catch_switch_input(void);         /* 1 switched, -1 no adapter, 0 not now (
 /* each take is made louder so its loudest moment is just under full */
 float catch_take_raised(void);         /* dB */
 int   catch_just_kept(float *db);      /* a new take was kept (asked once) */
+
+/* saving: the take goes to a CATCH folder at the top of the SD card as a WAV
+ * (mono, 24-bit). It's written in the background so the screen doesn't stall. */
+int  catch_save(void);                 /* 1 started, 0 no take, 2 already saved, -1 still saving */
+int  catch_saving(void);
+int  catch_take_saved(void);           /* this take is on the card */
+const char *catch_save_dir(void);      /* where takes go, for the log and the screen */
+int  catch_just_saved(char *msg, int size);   /* 1 saved (msg: the file name), -1 failed (msg: why); asked once */
 
 /* audio thread: 1 while CATCH owns the output; fills l/r with the take or silence */
 int  catch_active(void);

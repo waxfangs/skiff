@@ -23,7 +23,7 @@
 #include "mictest.h"
 #include "catch.h"
 
-#define VERSION "3.6.2"
+#define VERSION "3.6.3"
 
 enum { B_UP, B_DOWN, B_LEFT, B_RIGHT, B_A, B_B, B_X, B_Y,
        B_L1, B_R1, B_L2, B_R2, B_START, B_SELECT, B_MENU, B_COUNT };
@@ -546,6 +546,7 @@ static void start_repeat(int b, double now);
 static void enter_catch(void)
 {
     catch_open((float)acfg.rate);
+    nlog("catch: takes are saved to %s", catch_save_dir());
     mode = M_CATCH;
 }
 
@@ -558,13 +559,31 @@ static void leave_catch(int to)
 static void catch_press(int b, double now)
 {
     int st = catch_state();
+    static double over_armed = -1;     /* X once on a take that isn't saved: X again records over it */
+    if (b != B_X) over_armed = -1;
     switch (b) {
     case B_A:
         if (st == CATCH_READY) catch_record();
         else if (st == CATCH_REC) catch_stop();
         else if (st == CATCH_TAKE) catch_play_toggle();
         break;
-    case B_X: if (st == CATCH_TAKE) catch_record(); break;
+    case B_X:
+        if (st != CATCH_TAKE) break;
+        if (!catch_take_saved() && (over_armed < 0 || now - over_armed > 4.0)) {
+            over_armed = now;
+            say("NOT SAVED: X AGAIN RECORDS OVER IT, START SAVES IT");
+            break;
+        }
+        over_armed = -1;
+        catch_record();
+        break;
+    case B_START: {
+        int r = catch_save();
+        if (r == 0) say(st == CATCH_REC ? "STOP FIRST (A), THEN SAVE" : "RECORD SOMETHING FIRST");
+        else if (r == 2) say("ALREADY SAVED");
+        else if (r < 0) say("STILL SAVING...");
+        else say("SAVING...");
+        break; }
     case B_Y: {
         int r = catch_switch_input();
         if (r < 0) say("PLUG IN THE ADAPTER TO USE ITS MIC JACK");
@@ -1423,6 +1442,12 @@ int main(int argc, char **argv)
 
         if (mode == M_CATCH) {
             catch_poll(now);
+            {
+                char sm[160];
+                int sv = catch_just_saved(sm, sizeof(sm));
+                if (sv > 0) say("SAVED: CATCH/%s", sm);
+                else if (sv < 0) say("COULDN'T SAVE: %s", sm);
+            }
             if (catch_just_filled()) say("%d SECONDS IS THE MOST: STOPPED AND KEPT", CATCH_MAX_S);
             else {
                 float rdb;
@@ -1450,6 +1475,8 @@ int main(int argc, char **argv)
             c.peaks = catch_peaks(&c.npeaks);
             c.error = catch_mic_error();
             c.note = catch_mic_note();
+            c.saved = catch_take_saved();
+            c.saving = catch_saving();
             c.toast = toast;
             c.toast_a = ui.toast_a;
             c.brightness = brightness;
