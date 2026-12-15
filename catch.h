@@ -22,6 +22,12 @@ int  catch_state(void);
 void catch_record(void);               /* READY or TAKE: start a new take */
 void catch_stop(void);                 /* REC: stop and keep it */
 void catch_play_toggle(void);
+void catch_play_start(void);            /* from the START marker, even if already playing */
+void catch_stop_play(void);            /* cut at once (the output is faded down around it) */
+
+/* 1: the take plays through the rack's effects instead of straight out */
+void catch_set_through(int on);
+int  catch_through(void);
 int  catch_playing(void);
 int  catch_just_filled(void);          /* the take reached the 60 s limit (asked once) */
 

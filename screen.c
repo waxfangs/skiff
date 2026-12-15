@@ -805,7 +805,7 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
     static const char *STEP[4] = { "CAPTURE", "EDIT", "EFFECTS", "SAVE" };
     int sw = 96, sx = SCR_W / 2 - (4 * sw + 3 * 8) / 2;
     for (int i = 0; i < 4; i++) {
-        int bx = sx + i * (sw + 8), on = i == 0 || ((i == 1 || i == 3) && c->state == CATCH_TAKE);
+        int bx = sx + i * (sw + 8), on = i == 0 || ((i == 1 || i == 3) && c->state == CATCH_TAKE) || (i == 2 && c->through && c->state == CATCH_TAKE);
         Col pc = i == 3 && c->saved ? GREEN : ORANGE;
         dr_round(bx, y + 34, sw, 15, 7, on ? pc : col(50, 51, 56), on ? 1.f : 0.8f);
         dr_text_c(bx + sw / 2, y + 38, STEP[i], 1, on ? col(30, 20, 10) : GREY, on ? 1.f : 0.6f);
@@ -920,8 +920,14 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
     u.toast = c->toast;
     u.toast_a = c->toast_a;
     const char *desc = c->state == CATCH_REC ? "" : c->mic ? "INPUT: ADAPTER MIC JACK" : "NO ADAPTER: PLUG IT IN TO RECORD";
+    char thru[80];
+    if (c->state == CATCH_TAKE) {
+        if (c->through) snprintf(thru, sizeof(thru), "EFFECTS: %s", c->through_name ? c->through_name : "");
+        else snprintf(thru, sizeof(thru), "DRY - Y FOR EFFECTS, L2 R2 TRY PATCHES");
+        desc = thru;
+    }
     const char *keys = c->state == CATCH_REC ? "A STOP" : c->state == CATCH_NOMIC ? "R1 BACK TO THE RACK" :
-        c->state == CATCH_TAKE ? "A PLAY   " G_LEFT G_RIGHT " TRIM   " G_UP G_DOWN " START/END   X NEW   START SAVE" : "A RECORD";
+        c->state == CATCH_TAKE ? c->through ? "A PLAY  L2 R2 PATCH  Y DRY  " G_LEFT G_RIGHT " TRIM  X NEW" : "A PLAY  Y FX  " G_LEFT G_RIGHT G_UP G_DOWN " TRIM  X NEW  START SAVE" : "A RECORD";
     footer(&u, desc, keys);
     finish(c->brightness);
 }

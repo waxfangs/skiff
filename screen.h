@@ -58,6 +58,8 @@ typedef struct {
     const char *toast;
     float toast_a;
     int brightness;
+    int through;            /* the take plays through the effects */
+    const char *through_name;   /* which: your rack, or a patch */
 } CatchUi;
 
 /* the naming keyboard: four rows of letters, then SPACE / DELETE / DONE */

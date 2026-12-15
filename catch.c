@@ -51,6 +51,7 @@ static int trim_sel;                   /* 0 START, 1 END */
 static volatile int playing;
 static volatile double play_at;        /* frames into the take */
 static int fade_left, fading_out;
+static volatile int through;           /* the take goes through the rack's effects */
 
 /* CATCH records from the USB adapter's mic jack only. Its level is set on the mic. */
 static double next_look;               /* when to check the adapter is (still) there */
@@ -205,6 +206,7 @@ void catch_close(void)
     if (state == CATCH_REC) catch_stop();
     audio_lock();
     playing = 0;
+    through = 0;
     is_open = 0;
     audio_unlock();
     close_mic();
@@ -486,6 +488,24 @@ void catch_play_toggle(void)
     else { play_at = trim_a; playing = 1; fading_out = 0; fade_left = FADE; }
     audio_unlock();
 }
+
+void catch_play_start(void)
+{
+    if (state != CATCH_TAKE || take_n <= 0) return;
+    audio_lock();
+    play_at = trim_a; playing = 1; fading_out = 0; fade_left = FADE;
+    audio_unlock();
+}
+
+void catch_stop_play(void)
+{
+    audio_lock();
+    playing = 0; fading_out = 0;
+    audio_unlock();
+}
+
+void catch_set_through(int on) { through = on ? 1 : 0; }
+int  catch_through(void) { return through; }
 
 void catch_fill(float *l, float *r, int n)
 {

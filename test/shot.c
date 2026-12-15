@@ -147,6 +147,9 @@ int main(void)
         c.trim_sel = 1; c.playing = 0; c.saved = 1;
         screen_catch(fb, &c);
         save("catch_trim_end", fb);
+        c.through = 1; c.saved = 0; c.playing = 1; c.through_name = "07 LONG NAMED PATCH XY";
+        screen_catch(fb, &c);
+        save("catch_fx", fb);
     }
     free(fb);
     return 0;

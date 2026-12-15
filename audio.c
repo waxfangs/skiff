@@ -255,7 +255,11 @@ static void playback_cb(void *ud, Uint8 *stream, int len)
     for (int i = got; i < frames; i++) buf_l[i] = buf_r[i] = 0.f;
 
     int cat = catch_active();
-    if (cat || catch_mix > 0.f) {
+    if (cat && catch_through()) {      /* CATCH: the take goes through the rack's effects */
+        catch_mix = 1.f;
+        catch_fill(buf_l, buf_r, frames);
+        engine_process(buf_l, buf_r, frames);
+    } else if (cat || catch_mix > 0.f) {
         float step = 1.f / (0.02f * (float)rate);
         if (catch_mix < 1.f) engine_process(buf_l, buf_r, frames);   /* the rack, fading out or back in */
         catch_fill(cb_l, cb_r, frames);

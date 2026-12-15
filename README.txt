@@ -330,6 +330,8 @@ input rests.
   Left/Right  slide that marker (hold to go faster)
   Start       save the take
   X           new take (if this one isn't saved, press X twice)
+  Y           after recording: hear the take DRY or through the effects
+  L2 / R2     play the take through the previous / next patch
   R1 or B     back to the rack (the take is kept until you record again)
 Nothing plays while recording, so there's no feedback. A take keeps the
 level it was recorded at (the waveform is zoomed to fill the screen, but the
@@ -352,8 +354,14 @@ the top of the SD card, named by the date and a number, like
 catch_1214_01.wav (December 14, the first of the day). Nothing is ever saved
 over. The screen shows SAVED (green) once it's on the card. To bring takes
 to an iPad or computer: turn the Brick off first, then take out the card
-and open the CATCH folder in Files. Sending the take through your effects
-comes next.
+and open the CATCH folder in Files.
+
+EFFECTS ON A TAKE
+Y plays the take through your rack; L2 / R2 try it through other patches.
+Each play starts the effects fresh. Your own rack is put back when you leave
+CATCH. To keep working on a patch you liked, note its number and load it in
+the rack. Saving the effected sound comes next; for now Start saves the dry
+take (press Y for DRY first).
 
 MIC TEST (for CATCH)
 SKIFF MIC TEST checks the Brick's built-in mic, nothing else. Unplug the
