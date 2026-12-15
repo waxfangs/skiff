@@ -55,6 +55,9 @@ typedef struct {
     int npeaks;
     const char *error, *note;
     int saved, saving;      /* this take is on the card / being written */
+    float trim_a, trim_b;   /* the START and END markers, 0..1 of the take */
+    int trim_sel, trimmed;  /* the marker the D-pad moves (0 START, 1 END) / one has been moved in */
+    float trim_s;           /* the length between them */
     const char *toast;
     float toast_a;
     int brightness;

@@ -808,11 +808,11 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
     int x = 18, y = 10, w = SCR_W - 36, h = 322;
     big_module(x, y, w, h, st, "CATCH", 2);
 
-    /* the four steps: CAPTURE and SAVE so far (SAVE lights once there's a take, green once it's saved) */
+    /* the four steps: CAPTURE, EDIT and SAVE so far (EDIT and SAVE light once there's a take, SAVE green once it's saved) */
     static const char *STEP[4] = { "CAPTURE", "EDIT", "EFFECTS", "SAVE" };
     int sw = 96, sx = SCR_W / 2 - (4 * sw + 3 * 8) / 2;
     for (int i = 0; i < 4; i++) {
-        int bx = sx + i * (sw + 8), on = i == 0 || (i == 3 && c->state == CATCH_TAKE);
+        int bx = sx + i * (sw + 8), on = i == 0 || ((i == 1 || i == 3) && c->state == CATCH_TAKE);
         Col pc = i == 3 && c->saved ? GREEN : ORANGE;
         dr_round(bx, y + 34, sw, 15, 7, on ? pc : col(50, 51, 56), on ? 1.f : 0.8f);
         dr_text_c(bx + sw / 2, y + 38, STEP[i], 1, on ? col(30, 20, 10) : GREY, on ? 1.f : 0.6f);
@@ -847,12 +847,32 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
             if (hgt > 1) hgt = 1;
             int hh = (int)(hgt * (dh / 2 - 16));
             int played = c->state == CATCH_TAKE && c->playing && px < (int)(c->play_pos * (dw - 8));
-            Col wc = c->state == CATCH_REC ? RED : played ? ORANGE : OLED;
-            if (hh > 0) dr_vline(dx + 4 + px, mid - hh, mid + hh, wc, pk >= 0.99f ? 1.f : 0.85f);
+            int outside = c->state == CATCH_TAKE && (px < (int)(c->trim_a * (dw - 8)) || px >= (int)(c->trim_b * (dw - 8)));
+            Col wc = c->state == CATCH_REC ? RED : outside ? GREY : played ? ORANGE : OLED;
+            float wa = outside ? 0.3f : pk >= 0.99f ? 1.f : 0.85f;   /* what's trimmed off stays faintly in view */
+            if (hh > 0) dr_vline(dx + 4 + px, mid - hh, mid + hh, wc, wa);
+        }
+        if (c->state == CATCH_TAKE) {
+            /* the markers: the one the D-pad moves is bright, with its name on a flag */
+            for (int m = 0; m < 2; m++) {
+                float at = m ? c->trim_b : c->trim_a;
+                int mxp = dx + 4 + (int)(at * (dw - 8));
+                if (m && mxp > dx + dw - 5) mxp = dx + dw - 5;
+                int on = m == c->trim_sel;
+                Col mc = on ? ORANGE : SILK;
+                dr_vline(mxp, dy + 22, dy + dh - 5, mc, on ? 1.f : 0.45f);
+                const char *nm = m ? "END" : "START";
+                int fw = dr_text_w(nm, 1) + 8;
+                int fx = m ? mxp - fw : mxp;   /* START's flag hangs right, END's hangs left: both stay inside */
+                if (fx < dx + 2) fx = dx + 2;
+                if (fx + fw > dx + dw - 2) fx = dx + dw - 2 - fw;
+                dr_round(fx, dy + dh - 18, fw, 12, 3, on ? ORANGE : col(50, 51, 56), on ? 1.f : 0.8f);
+                dr_text(fx + 4, dy + dh - 15, nm, 1, on ? col(30, 20, 10) : GREY, 1.f);
+            }
         }
         if (c->state == CATCH_TAKE && c->playing) {
             int ph = dx + 4 + (int)(c->play_pos * (dw - 8));
-            dr_vline(ph, dy + 22, dy + dh - 5, WARM, 1.f);
+            dr_vline(ph, dy + 22, dy + dh - 22, WARM, 1.f);
         }
         if (c->state == CATCH_REC) {
             float blink = 0.5f + 0.5f * sinf((float)c->t * 6.f);
@@ -864,7 +884,8 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
             char t[48];
             char up[16] = "";
             if (c->raised_db >= 1.f) snprintf(up, sizeof(up), "   +%d DB", (int)lrintf(c->raised_db));
-            snprintf(t, sizeof(t), "TAKE  %.1f S%s%s%s", c->take_s, up, c->note && c->note[0] ? "   " : "", c->note ? c->note : "");
+            if (c->trimmed) snprintf(t, sizeof(t), "TRIMMED  %.2f S OF %.1f S%s", c->trim_s, c->take_s, up);
+            else snprintf(t, sizeof(t), "TAKE  %.1f S%s%s%s", c->take_s, up, c->note && c->note[0] ? "   " : "", c->note ? c->note : "");
             dr_text(dx + 10, dy + 10, t, 1, OLED, 0.9f);
             if (c->playing) dr_text_r(dx + dw - 10, dy + 10, "PLAYING", 1, WARM, 1.f);
             else if (c->saving) dr_text_r(dx + dw - 10, dy + 10, "SAVING...", 1, AMBER, 1.f);
@@ -898,6 +919,8 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
     dr_text_r(dx + dw, my - 1, g, 1, gc, 0.9f);
     if (c->level >= 0.99f && c->state != CATCH_NOMIC) dr_text_c(SCR_W / 2, my + 16, "TOO LOUD - TURN THE LEVEL DOWN", 1, RED, 1.f);
     else if (c->state == CATCH_REC) dr_text_c(SCR_W / 2, my + 16, "NOTHING PLAYS WHILE RECORDING", 1, GREY, 0.8f);
+    else if (c->state == CATCH_TAKE)
+        dr_text_c(SCR_W / 2, my + 16, c->trim_sel ? G_LEFT G_RIGHT " MOVES THE END MARKER" : G_LEFT G_RIGHT " MOVES THE START MARKER", 1, ORANGE, 0.85f);
 
     /* the bottom */
     UiState u;
@@ -912,8 +935,8 @@ void screen_catch(uint32_t *fb, const CatchUi *c)
     if (c->state == CATCH_REC) snprintf(keys, sizeof(keys), "A STOP");
     else if (c->state == CATCH_NOMIC) snprintf(keys, sizeof(keys), "%sR1 BACK TO THE RACK", can_y ? "Y INPUT   " : "");
     else snprintf(keys, sizeof(keys), "%s%s%s",
-                  c->state == CATCH_TAKE ? "A PLAY/STOP   X NEW TAKE   START SAVE" : "A RECORD",
-                  c->gain >= 0 ? "   " G_UP G_DOWN " LEVEL" : "",
+                  c->state == CATCH_TAKE ? "A PLAY   " G_LEFT G_RIGHT " TRIM   " G_UP G_DOWN " START/END   X NEW   START SAVE" : "A RECORD",
+                  c->gain >= 0 && c->state != CATCH_TAKE ? "   " G_UP G_DOWN " LEVEL" : "",
                   can_y ? "   Y INPUT" : "");
     footer(&u, desc, keys);
     finish(c->brightness);

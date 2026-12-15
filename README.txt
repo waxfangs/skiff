@@ -332,6 +332,8 @@ input rests.
               red, turn it down
   Y           input: the adapter's mic jack, or the Brick's own mic
   A           after recording: play the take / stop
+  Up / Down   after recording: choose the START or END marker
+  Left/Right  slide that marker (hold to go faster)
   Start       save the take
   X           new take (if this one isn't saved, press X twice)
   R1 or B     back to the rack (the take is kept until you record again)
@@ -342,14 +344,22 @@ adapter's pink jack (Y switches to it) and headphones into the other; its
 level is set on the mic. When you leave CATCH, the Brick's own mic settings
 go back to how they were.
 
+TRIMMING
+After a take, two markers sit at its edges: START and END. Up / Down picks
+one (it turns orange) and Left / Right slides it. What's outside them goes
+dim; A plays just the part between them, so you can set them by ear. The
+take itself is never cut, so a marker can always slide back out. Moving a
+marker makes it a new sample, so Start saves it as a new file.
+
 SAVING
-Start saves the take as a WAV (mono, 24-bit, 48 kHz) in a CATCH folder at
+Start saves the take (just the part between the markers, with a tiny fade
+at each end so it never clicks) as a WAV (mono, 24-bit, 48 kHz) in a CATCH folder at
 the top of the SD card, named by the date and a number, like
 catch_1214_01.wav (December 14, the first of the day). Nothing is ever saved
 over. The screen shows SAVED (green) once it's on the card. To bring takes
 to an iPad or computer: turn the Brick off first, then take out the card
-and open the CATCH folder in Files. Trimming and sending the take through
-your effects come next.
+and open the CATCH folder in Files. Sending the take through your effects
+comes next.
 
 MIC TEST (for CATCH)
 SKIFF MIC TEST checks the Brick's built-in mic, nothing else. Unplug the

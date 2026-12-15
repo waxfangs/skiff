@@ -23,7 +23,7 @@
 #include "mictest.h"
 #include "catch.h"
 
-#define VERSION "3.6.3"
+#define VERSION "3.7.0"
 
 enum { B_UP, B_DOWN, B_LEFT, B_RIGHT, B_A, B_B, B_X, B_Y,
        B_L1, B_R1, B_L2, B_R2, B_START, B_SELECT, B_MENU, B_COUNT };
@@ -589,7 +589,16 @@ static void catch_press(int b, double now)
         if (r < 0) say("PLUG IN THE ADAPTER TO USE ITS MIC JACK");
         else if (r > 0) say(catch_input_adapter() ? "INPUT: ADAPTER MIC JACK" : "INPUT: THE BRICK'S OWN MIC");
         break; }
+    case B_LEFT: case B_RIGHT:         /* a take: slide the chosen marker; held, it speeds up */
+        if (st != CATCH_TAKE) break;
+        if (!catch_trim_move(b == B_LEFT ? -1 : 1, 0)) { if (catch_saving()) say("STILL SAVING..."); break; }
+        start_repeat(b, now);
+        break;
     case B_UP: case B_DOWN:
+        if (st == CATCH_TAKE) {         /* a take: Up / Down choose the START or END marker */
+            catch_trim_select(!catch_trim_sel());
+            break;
+        }
         if (catch_gain(NULL, NULL) < 0) {
             say(catch_input_adapter() ? "NO LEVEL FOR THE ADAPTER: TAKES ARE MADE LOUDER AFTER" : "THIS SYSTEM HAS NO MIC LEVEL");
             break;
@@ -826,6 +835,9 @@ static void repeat_tick(double now)
             if (rep_btn == B_LEFT && pick_item > 0) pick_item--;
             if (rep_btn == B_RIGHT && pick_item < n - 1) pick_item++;
             rep_next = now + (rep_count < 4 ? 0.12 : 0.06);
+        } else if (mode == M_CATCH && (rep_btn == B_LEFT || rep_btn == B_RIGHT)) {
+            catch_trim_move(rep_btn == B_LEFT ? -1 : 1, rep_count);
+            rep_next = now + 0.04;
         }
         break;
     case B_L2: case B_R2:
@@ -833,8 +845,8 @@ static void repeat_tick(double now)
         else nudge_trim(rep_btn == B_L2 ? -1 : 1);
         rep_next = now + 0.12;
         break;
-    case B_UP:   if (mode == M_PATCHES) patch_sel = (patch_sel + NPATCHES - 1) % NPATCHES; else if (mode == M_CATCH) catch_gain_step(1); break;
-    case B_DOWN: if (mode == M_PATCHES) patch_sel = (patch_sel + 1) % NPATCHES; else if (mode == M_CATCH) catch_gain_step(-1); break;
+    case B_UP:   if (mode == M_PATCHES) patch_sel = (patch_sel + NPATCHES - 1) % NPATCHES; else if (mode == M_CATCH && catch_state() != CATCH_TAKE) catch_gain_step(1); break;
+    case B_DOWN: if (mode == M_PATCHES) patch_sel = (patch_sel + 1) % NPATCHES; else if (mode == M_CATCH && catch_state() != CATCH_TAKE) catch_gain_step(-1); break;
     }
 }
 
@@ -1477,6 +1489,10 @@ int main(int argc, char **argv)
             c.note = catch_mic_note();
             c.saved = catch_take_saved();
             c.saving = catch_saving();
+            catch_trim(&c.trim_a, &c.trim_b);
+            c.trim_sel = catch_trim_sel();
+            c.trimmed = catch_trimmed();
+            c.trim_s = catch_trim_seconds();
             c.toast = toast;
             c.toast_a = ui.toast_a;
             c.brightness = brightness;

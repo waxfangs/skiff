@@ -1,5 +1,5 @@
 /* SKIFF - CATCH: record a sound with a mic, play it back and save it as a WAV.
- * Stage 3 of CATCH (capture and saving). Later stages add trimming and the effect chain.
+ * Stage 4 of CATCH (capture, trimming and saving). The effect chain comes next.
  *
  * While CATCH is open it owns the output: SKIFF's rack is faded out, the live
  * input is let go (it may be the same mic) and nothing plays while recording,
@@ -53,6 +53,16 @@ int  catch_saving(void);
 int  catch_take_saved(void);           /* this take is on the card */
 const char *catch_save_dir(void);      /* where takes go, for the log and the screen */
 int  catch_just_saved(char *msg, int size);   /* 1 saved (msg: the file name), -1 failed (msg: why); asked once */
+
+/* trimming: a START and an END marker on the take. Playing and saving use
+ * just the part between them; the take itself is never cut, so a marker can
+ * always be moved back out. */
+void  catch_trim(float *start, float *end);   /* where they are, 0..1 of the take */
+int   catch_trim_sel(void);                    /* the marker the D-pad moves: 0 START, 1 END */
+void  catch_trim_select(int which);
+int   catch_trim_move(int dir, int held);     /* held: 0 one nudge, then counts up while held; 0 if not now */
+int   catch_trimmed(void);                     /* a marker has been moved in from the edge */
+float catch_trim_seconds(void);                /* the length between them */
 
 /* audio thread: 1 while CATCH owns the output; fills l/r with the take or silence */
 int  catch_active(void);

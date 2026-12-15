@@ -3,8 +3,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include "../screen.h"
 #include "../patch.h"
+#include "../catch.h"
 
 /* stand-in for the real device list (audio.c needs SDL) */
 int audio_outputs(OutChoice *o, int max)
@@ -125,6 +127,26 @@ int main(void)
     screen_draw(fb, &u); screen_draw(fb, &u); save("23-line-out", fb);
     static const double ST[4] = { 0.35, 0.8, 1.15, 2.1 };
     for (int k = 0; k < 4; k++) { char nm[32]; snprintf(nm, sizeof nm, "24-splash-%d", k); screen_splash(fb, ST[k], "LISTENING FOR THE ADAPTER", 2); save(nm, fb); }
+
+    {   /* CATCH: a take with its START and END markers moved in */
+        static float pk[620];
+        for (int i = 0; i < 620; i++) {
+            float env = i < 60 ? 0.02f : i < 90 ? 0.9f * expf(-(i - 60) / 40.f) + 0.05f : 0.05f + 0.35f * fabsf(sinf(i * 0.031f)) * expf(-(i - 90) / 300.f);
+            pk[i] = env * (0.7f + 0.3f * sinf(i * 1.7f));
+        }
+        CatchUi c;
+        memset(&c, 0, sizeof(c));
+        c.t = 3.0; c.state = CATCH_TAKE; c.level = 0.02f; c.take_s = 12.4f;
+        c.gain = -1; c.adapter = 1; c.adapter_present = 1; c.raised_db = 6.f;
+        c.peaks = pk; c.npeaks = 620; c.note = "BOTH SIDES";
+        c.trim_a = 0.09f; c.trim_b = 0.62f; c.trim_sel = 0; c.trimmed = 1; c.trim_s = 6.57f;
+        c.playing = 1; c.play_pos = 0.3f;
+        screen_catch(fb, &c);
+        save("catch_trim", fb);
+        c.trim_sel = 1; c.playing = 0; c.saved = 1;
+        screen_catch(fb, &c);
+        save("catch_trim_end", fb);
+    }
     free(fb);
     return 0;
 }

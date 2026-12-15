@@ -44,6 +44,11 @@ static int take_id, saved_id = -1;     /* which take is on the card */
 static char save_dir[256], save_msg[160];
 static void wait_saver(void);
 
+/* trimming: the part of the take between the markers, in frames */
+static volatile int trim_a, trim_b;
+static int trim_sel;                   /* 0 START, 1 END */
+#define TRIM_GAP_S 0.05f               /* the markers stay at least 50 ms apart */
+
 /* playback, on the output thread */
 static volatile int playing;
 static volatile double play_at;        /* frames into the take */
@@ -413,6 +418,7 @@ static void keep_take(void)
     }
     npeaks = np;
     take_n = n;
+    trim_a = 0; trim_b = n; trim_sel = 0;   /* a new take starts untrimmed */
     take_id++;                         /* a new take: not on the card yet */
     nlog("catch: take %.1f s, %s, %s, raised %+.1f dB", n / (double)rate, input_adapter ? "adapter" : "brick mic", note, raised_db);
 }
@@ -484,7 +490,10 @@ static int write_wav(const char *path, const float *x, int n, int sr)
     for (int s = 0; ok && s < n; s += 4096) {
         int m = n - s < 4096 ? n - s : 4096;
         for (int i = 0; i < m; i++) {
-            float v = x[s + i];
+            int at = s + i;
+            float v = x[at];
+            if (at < FADE) v *= (float)at / FADE;              /* a 5 ms fade at each end, so a trimmed edge never clicks */
+            if (n - 1 - at < FADE) v *= (float)(n - 1 - at) / FADE;
             if (v > 1.f) v = 1.f;
             if (v < -1.f) v = -1.f;
             long q = lrintf(v * 8388607.f);
@@ -508,7 +517,7 @@ static int write_wav(const char *path, const float *x, int n, int sr)
 static int save_thread(void *ud)
 {
     (void)ud;
-    int id = take_id, n = take_n, result = -1;
+    int id = take_id, a = trim_a, n = trim_b - trim_a, result = -1;   /* just the part between the markers */
     find_save_dir();
     if (mkdir(save_dir, 0777) != 0 && errno != EEXIST) {
         snprintf(save_msg, sizeof(save_msg), "CAN'T MAKE THE CATCH FOLDER (%s)", strerror(errno));
@@ -525,7 +534,7 @@ static int save_thread(void *ud)
             if (access(path, F_OK) != 0) break;
         }
         if (k >= 1000) snprintf(save_msg, sizeof(save_msg), "TOO MANY TAKES TODAY");
-        else if (write_wav(path, take, n, rate)) {
+        else if (write_wav(path, take + a, n, rate)) {
             snprintf(save_msg, sizeof(save_msg), "%s", name);
             saved_id = id;
             result = 1;
@@ -569,6 +578,43 @@ int catch_just_saved(char *msg, int size)
     return r;
 }
 
+/* ---------- trimming ---------- */
+
+void catch_trim(float *start, float *end)
+{
+    float n = take_n > 0 ? (float)take_n : 1.f;
+    if (start) *start = trim_a / n;
+    if (end) *end = take_n > 0 ? trim_b / n : 1.f;
+}
+
+int catch_trim_sel(void) { return trim_sel; }
+void catch_trim_select(int which) { trim_sel = which ? 1 : 0; }
+int catch_trimmed(void) { return take_n > 0 && (trim_a > 0 || trim_b < take_n); }
+float catch_trim_seconds(void) { return (float)(trim_b - trim_a) / (float)rate; }
+
+/* One nudge is about a pixel of the waveform (at least 10 ms); held, it
+ * speeds up, so a long take can be crossed in a couple of seconds. */
+int catch_trim_move(int dir, int held)
+{
+    if (state != CATCH_TAKE || take_n <= 0 || saving) return 0;   /* the file being written keeps its edges */
+    int step = take_n / 600;
+    if (step < rate / 100) step = rate / 100;
+    if (held >= 30) step *= 12;
+    else if (held >= 10) step *= 4;
+    int gap = (int)(TRIM_GAP_S * rate);
+    if (gap > take_n) gap = take_n;
+    int a = trim_a, b = trim_b;
+    if (trim_sel == 0) { a += dir * step; if (a < 0) a = 0; if (a > b - gap) a = b - gap; }
+    else { b += dir * step; if (b > take_n) b = take_n; if (b < a + gap) b = a + gap; }
+    if (a == trim_a && b == trim_b) return 1;   /* already at the edge */
+    audio_lock();
+    trim_a = a; trim_b = b;
+    if (playing && play_at < a) play_at = a;   /* playing stays inside the markers */
+    audio_unlock();
+    take_id++;                         /* a different sample now: not on the card as it is */
+    return 1;
+}
+
 /* ---------- playback ---------- */
 
 void catch_play_toggle(void)
@@ -576,7 +622,7 @@ void catch_play_toggle(void)
     if (state != CATCH_TAKE || take_n <= 0) return;
     audio_lock();
     if (playing && !fading_out) { fading_out = 1; fade_left = FADE; }
-    else { play_at = 0; playing = 1; fading_out = 0; fade_left = FADE; }
+    else { play_at = trim_a; playing = 1; fading_out = 0; fade_left = FADE; }
     audio_unlock();
 }
 
@@ -584,15 +630,15 @@ void catch_fill(float *l, float *r, int n)
 {
     int i = 0;
     if (playing) {
-        int pos = (int)play_at;
+        int pos = (int)play_at, end = trim_b;
         for (; i < n; i++) {
-            if (pos >= take_n) { playing = 0; break; }
+            if (pos >= end) { playing = 0; break; }
             float g = 1.f;
             if (fade_left > 0) {
                 g = fading_out ? (float)fade_left / FADE : 1.f - (float)fade_left / FADE;
                 if (--fade_left == 0 && fading_out) { playing = 0; fading_out = 0; l[i] = r[i] = 0; i++; break; }
             }
-            int tail = take_n - pos;           /* the end of the take fades too */
+            int tail = end - pos;              /* the END marker fades too */
             if (tail < FADE) g *= (float)tail / FADE;
             l[i] = r[i] = take[pos++] * g;
         }
