@@ -326,13 +326,19 @@ rack to tab over to it. While CATCH is open the rack goes quiet and the live
 input rests.
   A           record; A again stops (up to 60 seconds)
   A           after recording: play the take / stop
-  Up / Down   after recording: choose the START or END marker
-  Left/Right  slide that marker (hold to go faster)
-  Start       save the take: dry, or with its effects if they're on
-  X           new take (if this one isn't saved, press X twice)
-  Y           after recording: hear the take DRY or through the effects
-  L2 / R2     play the take through the previous / next patch
+  Y           after recording: flip the tape
+  Start       save what you're looking at
+  X           new take (if this one isn't saved dry, press X twice)
   R1 or B     back to the rack (the take is kept until you record again)
+After recording, the take is a tape with two sides:
+  SIDE 1 (blue) is the take as you recorded it, DRY.
+    Up / Down   choose the IN or OUT marker
+    Left/Right  slide that marker (hold to go faster)
+  SIDE 2 (violet) is the same take through EFFECTS.
+    Left/Right  previous / next patch (hold to keep going)
+The side you're looking at is the one you hear and the one Start saves: the
+big line at the bottom says which. If the take is playing when you flip back
+to side 1, it carries on dry, so you can compare the two.
 Nothing plays while recording, so there's no feedback. A take keeps the
 level it was recorded at (the waveform is zoomed to fill the screen, but the
 sound isn't changed). Plug a mic with a
@@ -343,10 +349,12 @@ Brick's built-in one.
 CATCH looks like a tape recorder in the rack's case. The reels turn while it
 records or plays, and the tape winds from left to right: when the right reel
 is full, the 60 seconds are up. The needle shows the mic, or the take while it
-plays. The four lights at the top show which step you're on.
+plays. At the top, the lamp for the side you're on is lit, DRY or EFFECTS. A
+green light on a lamp means that version is on the card; on EFFECTS it goes
+by the patch you're on, so you can see which ones you've already saved.
 
 TRIMMING
-After a take, two markers sit at its edges: START and END. Up / Down picks
+On side 1, two markers sit at the take's edges: IN and OUT. Up / Down picks
 one (it turns orange) and Left / Right slides it. What's outside them goes
 dim; A plays just the part between them, so you can set them by ear. The
 take itself is never cut, so a marker can always slide back out. Moving a
@@ -362,17 +370,20 @@ to an iPad or computer: turn the Brick off first, then take out the card
 and open the CATCH folder in Files.
 
 EFFECTS ON A TAKE
-Y plays the take through your rack; L2 / R2 try it through other patches.
-Your rack is one of the stops, right after the patch it came from, so R2 then
-L2 brings you back to it. If your rack has nothing switched on, Y goes to the
-next patch instead. PLAYING changes to RINGING when the take has ended but
-its echoes haven't. Each play starts the effects fresh. Your own rack is put back when you leave
-CATCH. To keep working on a patch you liked, note its number and load it in
-the rack. The X button of an effect (FREEZE, LOOP...) can't be pressed in
-CATCH, where X means a new take.
+Y flips to side 2 and plays the take through your rack; Left / Right tries
+other patches. The screen shows the patch, and each effect in it in order,
+with a light for the sound coming out of it. Your rack is one of the stops,
+right after the patch it came from, so Right then Left brings you back to it.
+If your rack has nothing switched on, it starts with the next patch instead.
+Trimming is done on side 1: flip back with Y, and your patch is still there
+when you return. ECHOES RINGING means the take has ended but its echoes
+haven't. Each play starts the effects fresh. Your own rack is put back when
+you leave CATCH. To keep working on a patch you liked, note its number and
+load it in the rack. The X button of an effect (FREEZE, LOOP...) can't be
+pressed in CATCH, where X means a new take.
 
 SAVING WITH EFFECTS
-With effects on, Start plays the take once, from START to END, and records
+On side 2, Start plays the take once, from IN to OUT, and records
 what comes out of the effects. That takes as long as the sound does. When the
 take ends it keeps listening until the echoes have faded (about 3 seconds of
 silence), 15 seconds at most; a drone that never stops is faded out over the

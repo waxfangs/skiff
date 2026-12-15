@@ -96,8 +96,11 @@ int main(void)
         for (int s = -2; s <= 2; s++) best = fminf(best, fabsf(raw[2 * (i + s)] - take[trim_a + i]));
         worst = fmaxf(worst, best);
     }
-    check("starts exactly at START, nothing lost", worst < 0.03f);
+    check("starts exactly at IN, nothing lost", worst < 0.03f);
     check("marked as saved, for these effects only", catch_print_saved("rack") && !catch_print_saved("fx07") && !catch_take_saved());
+    print("fx07", &pk, 0);
+    catch_just_saved(msg, sizeof(msg));
+    check("saved again through others, it remembers them all", catch_print_saved("rack") && catch_print_saved("fx07") && !catch_print_saved("fx08"));
 
     /* the dry take gets the same number; again: a new name */
     catch_save();
@@ -107,6 +110,7 @@ int main(void)
     print("rack", &pk, rate / 2);
     check("cancelled: nothing saved", catch_just_saved(msg, sizeof(msg)) == 0 && catch_print_state() == PRINT_IDLE);
     trim_a = 0; take_id++;
+    check("moved a marker: not saved any more", !catch_print_saved("rack") && !catch_print_saved("fx07") && !catch_take_saved());
     catch_save();
     check("trimmed again, the dry take gets a new number", catch_just_saved(msg, sizeof(msg)) == 1 && strstr(msg, "_02.wav"));
     fake_take(1.f);

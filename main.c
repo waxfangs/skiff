@@ -25,7 +25,7 @@
 #include "mictest.h"
 #include "catch.h"
 
-#define VERSION "3.12.0"
+#define VERSION "3.13.0"
 
 enum { B_UP, B_DOWN, B_LEFT, B_RIGHT, B_A, B_B, B_X, B_Y,
        B_L1, B_R1, B_L2, B_R2, B_START, B_SELECT, B_MENU, B_COUNT };
@@ -653,9 +653,9 @@ static void aud_restore(void)
     engine_set_mute(aud_muted);
 }
 
-/* L2 / R2: the patches in a ring, with your rack as a stop of its own right
- * after the patch it came from. If the rack is still exactly that patch, the
- * two would sound the same, so the patch is skipped. */
+/* Side 2, Left / Right: the patches in a ring, with your rack as a stop of its own
+ * right after the patch it came from. Stops that would sound dry are skipped, and so
+ * is that patch if the rack is still exactly it: the two would sound the same. */
 static void aud_step(int dir)
 {
     SlotSpec mine[NSLOTS];
@@ -665,37 +665,26 @@ static void aud_step(int dir)
     for (int k = 1; k < ring; k++) {
         int to = (at + dir * k + ring) % ring;
         if (to == rack_at) {
+            if (!aud_something_on(mine)) continue;
             aud_play(-1);
-            say(aud_something_on(mine) ? "YOUR RACK" : "YOUR RACK - NOTHING IS ON");
             return;
         }
         int i = to < rack_at ? to : to - 1;
         const Patch *p = patch_get(i);
-        if (!p->used || (i == cur_patch && patch_same(p, mine))) continue;
+        if (!p->used || !aud_something_on(p->slot) || (i == cur_patch && patch_same(p, mine))) continue;
         aud_play(i);
-        say("%02d %s", i + 1, p->name);
         return;
     }
 }
 
-/* Y: hear it through the effects. With nothing on in your rack it would sound
+/* Y on side 1: over to the effects. With nothing on in your rack it would sound
  * dry, so the next patch that does something is used instead. */
 static void aud_start(void)
 {
     SlotSpec mine[NSLOTS];
     aud_rack(mine);
-    if (aud_patch < 0 && !aud_something_on(mine)) {
-        for (int k = 1; k <= NPATCHES; k++) {
-            int i = (cur_patch + k) % NPATCHES;
-            const Patch *p = patch_get(i);
-            if (!p->used || !aud_something_on(p->slot)) continue;
-            aud_play(i);
-            say("RACK HAS NOTHING ON: TRYING %02d %s", i + 1, p->name);
-            return;
-        }
-        say("YOUR RACK - NOTHING IS ON");
-    }
-    aud_play(aud_patch);
+    if (aud_patch < 0 && !aud_something_on(mine)) aud_step(1);
+    if (!catch_through()) aud_play(aud_patch);
 }
 
 /* the take has ended but its echoes haven't: asked once per frame, for the screen */
@@ -752,7 +741,7 @@ static void catch_press(int b, double now)
         if (!catch_has_mic()) { say("PLUG IN THE ADAPTER AND MIC TO RECORD"); break; }
         if (!catch_take_saved() && (over_armed < 0 || now - over_armed > 4.0)) {
             over_armed = now;
-            say(catch_through() ? "DRY TAKE NOT SAVED: X AGAIN RECORDS OVER IT" : "NOT SAVED: X AGAIN RECORDS OVER IT, START SAVES IT");
+            say(catch_through() ? "DRY NOT SAVED! X AGAIN TO LOSE IT" : "NOT SAVED! X AGAIN TO LOSE IT");
             break;
         }
         over_armed = -1;
@@ -767,22 +756,29 @@ static void catch_press(int b, double now)
         else if (r < 0) say("STILL SAVING...");
         else say("SAVING...");
         break; }
-    case B_LEFT: case B_RIGHT:         /* a take: slide the chosen marker; held, it speeds up */
+    case B_LEFT: case B_RIGHT:
         if (st != CATCH_TAKE) break;
+        if (catch_through()) {         /* side 2: the previous / next patch */
+            aud_step(b == B_LEFT ? -1 : 1);
+            start_repeat(b, now);
+            break;
+        }
+        /* side 1: slide the chosen marker; held, it speeds up */
         if (!catch_trim_move(b == B_LEFT ? -1 : 1, 0)) { if (catch_saving()) say("STILL SAVING..."); break; }
         start_repeat(b, now);
         break;
-    case B_UP: case B_DOWN:            /* a take: choose the START or END marker */
-        if (st == CATCH_TAKE) catch_trim_select(!catch_trim_sel());
+    case B_UP: case B_DOWN:            /* side 1: choose the IN or OUT marker */
+        if (st == CATCH_TAKE && !catch_through()) catch_trim_select(!catch_trim_sel());
         break;
-    case B_Y:                          /* DRY / through the rack */
+    case B_Y: {                        /* flip the tape: side 1 is dry, side 2 goes through the effects */
         if (st != CATCH_TAKE) break;
-        if (catch_through()) aud_off();
-        else aud_start();
-        break;
-    case B_L2: case B_R2:              /* try the take through the other patches */
-        if (st == CATCH_TAKE) aud_step(b == B_L2 ? -1 : 1);
-        break;
+        int was_playing = catch_playing();
+        rep_btn = -1;                  /* a held arrow does something else over there */
+        toast_t = 0;
+        if (!catch_through()) { aud_start(); break; }
+        aud_off();
+        if (was_playing) catch_play_start();   /* keeps going, dry: an easy before / after */
+        break; }
     case B_B: case B_R1: leave_catch(M_CHAIN); break;   /* R1: the tab to the right, the rack */
     }
 }
@@ -1011,8 +1007,14 @@ static void repeat_tick(double now)
             if (rep_btn == B_RIGHT && pick_item < n - 1) pick_item++;
             rep_next = now + (rep_count < 4 ? 0.12 : 0.06);
         } else if (mode == M_CATCH && (rep_btn == B_LEFT || rep_btn == B_RIGHT)) {
-            catch_trim_move(rep_btn == B_LEFT ? -1 : 1, rep_count);
-            rep_next = now + 0.04;
+            if (catch_state() != CATCH_TAKE || catch_print_state() != PRINT_IDLE) { rep_btn = -1; break; }
+            if (catch_through()) {     /* side 2: through the patches, slowly enough to hear each one start */
+                aud_step(rep_btn == B_LEFT ? -1 : 1);
+                rep_next = now + 0.45;
+            } else {
+                catch_trim_move(rep_btn == B_LEFT ? -1 : 1, rep_count);
+                rep_next = now + 0.04;
+            }
         }
         break;
     case B_L2: case B_R2:
@@ -1632,7 +1634,7 @@ int main(int argc, char **argv)
             {
                 char sm[160];
                 int sv = catch_just_saved(sm, sizeof(sm));
-                if (sv > 0) say("SAVED: CATCH/%s", sm);
+                if (sv > 0) say("SAVED: %s", sm);
                 else if (sv < 0) say("COULDN'T SAVE: %s", sm);
             }
             if (catch_just_filled()) say("%d SECONDS IS THE MOST: STOPPED AND KEPT", CATCH_MAX_S);
@@ -1650,10 +1652,9 @@ int main(int argc, char **argv)
             c.playing = catch_playing();
             c.mic = catch_has_mic();
             c.peaks = catch_peaks(&c.npeaks);
-            c.error = catch_mic_error();
-            c.note = catch_mic_note();
             c.through = catch_through();
-            c.saved = c.through ? catch_print_saved(aud_tag()) : catch_take_saved();
+            c.saved_dry = catch_take_saved();
+            c.saved_fx = catch_print_saved(aud_tag());
             c.print = catch_print_state();
             c.print_pos = catch_print_pos();
             c.print_s = catch_print_seconds();
@@ -1662,6 +1663,10 @@ int main(int argc, char **argv)
             char through_name[48] = "YOUR RACK";
             if (aud_patch >= 0) snprintf(through_name, sizeof(through_name), "%02d %s", aud_patch + 1, patch_get(aud_patch)->name);
             c.through_name = through_name;
+            if (aud_patch >= 0) snprintf(c.through_short, sizeof(c.through_short), "%02d", aud_patch + 1);
+            else snprintf(c.through_short, sizeof(c.through_short), "YOUR RACK");
+            for (int i = 0; i < NSLOTS; i++)
+                if (engine_fx(i) && engine_on(i)) { c.fx[c.nfx] = engine_fx(i); c.fx_lv[c.nfx++] = ui.m.slot[i]; }
             c.saving = catch_saving();
             catch_trim(&c.trim_a, &c.trim_b);
             c.trim_sel = catch_trim_sel();

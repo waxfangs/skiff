@@ -23,7 +23,7 @@ int  catch_state(void);
 void catch_record(void);               /* READY or TAKE: start a new take */
 void catch_stop(void);                 /* REC: stop and keep it */
 void catch_play_toggle(void);
-void catch_play_start(void);            /* from the START marker, even if already playing */
+void catch_play_start(void);            /* from the IN marker, even if already playing */
 void catch_fade_out(void);              /* stop with a 5 ms fade */
 void catch_stop_play(void);            /* cut at once (the output is faded down around it) */
 
@@ -38,8 +38,6 @@ float catch_rec_seconds(void);
 float catch_take_seconds(void);
 float catch_play_pos(void);            /* 0..1 through the take */
 const float *catch_peaks(int *n);      /* the take's (or recording's) waveform */
-const char *catch_mic_error(void);
-const char *catch_mic_note(void);      /* which mic / which side, for the screen */
 
 /* 1 if the adapter's mic is open */
 int  catch_has_mic(void);
@@ -69,11 +67,11 @@ float catch_print_tail(void);                  /* seconds since the take ended *
 int   catch_print_saved(const char *tag);      /* this take, through these effects, is on the card */
 void  catch_print_feed(float *l, float *r, int n);   /* audio thread: the rack's output */
 
-/* trimming: a START and an END marker on the take. Playing and saving use
+/* trimming: a start and an end marker on the take (IN and OUT on the screen). Playing and saving use
  * just the part between them; the take itself is never cut, so a marker can
  * always be moved back out. */
 void  catch_trim(float *start, float *end);   /* where they are, 0..1 of the take */
-int   catch_trim_sel(void);                    /* the marker the D-pad moves: 0 START, 1 END */
+int   catch_trim_sel(void);                    /* the marker the D-pad moves: 0 IN, 1 OUT */
 void  catch_trim_select(int which);
 int   catch_trim_move(int dir, int held);     /* held: 0 one nudge, then counts up while held; 0 if not now */
 int   catch_trimmed(void);                     /* a marker has been moved in from the edge */

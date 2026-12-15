@@ -138,43 +138,46 @@ int main(void)
         CatchUi c;
         memset(&c, 0, sizeof(c));
         c.t = 3.0; c.state = CATCH_TAKE; c.level = 0.02f; c.take_s = 12.4f;
-        c.mic = 1;
-        c.peaks = pk; c.npeaks = 620; c.note = "BOTH SIDES";
-        c.trim_a = 0.09f; c.trim_b = 0.62f; c.trim_sel = 0; c.trimmed = 1; c.trim_s = 6.57f;
-        c.playing = 1; c.play_pos = 0.3f;
-        screen_catch(fb, &c);
-        save("catch_trim", fb);
-        c.trim_sel = 1; c.playing = 0; c.saved = 1;
-        screen_catch(fb, &c);
-        save("catch_trim_end", fb);
-        c.through = 1; c.saved = 0; c.playing = 1; c.through_name = "07 LONG NAMED PATCH XY";
-        screen_catch(fb, &c);
-        save("catch_fx", fb);
-        c.playing = 0; c.ringing = 1;
-        c.toast = "RACK HAS NOTHING ON: TRYING 07 LONG NAMED PATCH XY"; c.toast_a = 1;
-        screen_catch(fb, &c);
-        save("catch_ringing", fb);
-        c.ringing = 0; c.toast_a = 0; c.playing = 1;
-        c.print = PRINT_TAKE; c.print_s = 2.6f; c.print_pos = 0.396f;
-        screen_catch(fb, &c);
-        save("catch_print", fb);
-        c.playing = 0; c.print = PRINT_TAIL; c.print_pos = 1; c.print_tail = 4.2f;
-        screen_catch(fb, &c);
-        save("catch_print_tail", fb);
-        c.print = PRINT_IDLE; c.saved = 1;
-        c.toast = "SAVED: CATCH/catch_1215_01_fx07.wav"; c.toast_a = 1;
-        screen_catch(fb, &c);
-        save("catch_print_saved", fb);
-        c.toast_a = 0; c.through = 0; c.saved = 0; c.trim_sel = 0;
-        screen_catch(fb, &c); save("catch_edit", fb);
-        c.state = CATCH_REC; c.rec_s = 23.4f; c.level = 0.25f;
-        screen_catch(fb, &c); save("catch_rec", fb);
-        c.level = 1.f;
-        screen_catch(fb, &c); save("catch_loud", fb);
-        c.state = CATCH_READY; c.level = 0.02f; c.npeaks = 0;
-        screen_catch(fb, &c); save("catch_ready", fb);
-        c.state = CATCH_NOMIC; c.mic = 0; c.level = 0;
-        screen_catch(fb, &c); save("catch_nomic", fb);
+        c.mic = 1; c.brightness = 2;
+        c.peaks = pk; c.npeaks = 620;
+        c.trim_a = 0.09f; c.trim_b = 0.62f; c.trimmed = 1; c.trim_s = 6.57f;
+#define SHOT(name) do { screen_catch(fb, &c); screen_tabs(fb, 0, 1.f); save(name, fb); } while (0)
+        /* side 1, dry */
+        SHOT("catch_dry");
+        c.trim_sel = 1; c.playing = 1; c.play_pos = 0.3f; SHOT("catch_dry_playing");
+        c.playing = 0; c.saving = 1; SHOT("catch_dry_saving");
+        c.saving = 0; c.saved_dry = 1; SHOT("catch_dry_saved");
+        c.trim_a = 0.30f; c.trim_b = 0.33f; c.trim_s = 0.37f; c.saved_dry = 0; SHOT("catch_dry_tiny");
+        c.trim_a = 0; c.trim_b = 1; c.trimmed = 0; c.trim_s = c.take_s = 60.f; c.trim_sel = 0; SHOT("catch_dry_whole");
+        c.trim_a = 0.09f; c.trim_b = 0.62f; c.trimmed = 1; c.trim_s = 6.57f; c.take_s = 12.4f;
+        /* side 2, through the effects: every size of chain */
+        c.through = 1; c.saved_dry = 1;
+        static const struct { int patch; const char *shot; } THRU[] = { { 4, "catch_fx_3" }, { 6, "catch_fx_4" }, { 12, "catch_fx_record" } };
+        char nm[48];
+        for (int q = 0; q < 3; q++) {
+            const Patch *pt = patch_get(THRU[q].patch);
+            snprintf(nm, sizeof(nm), "%02d %s", THRU[q].patch + 1, pt->name);
+            snprintf(c.through_short, sizeof(c.through_short), "%02d", THRU[q].patch + 1);
+            c.through_name = nm; c.nfx = 0;
+            for (int i = 0; i < NSLOTS; i++) if (pt->slot[i].def && pt->slot[i].on) { c.fx_lv[c.nfx] = 0.1f * (float)i; c.fx[c.nfx++] = pt->slot[i].def; }
+            c.playing = q != 2;
+            SHOT(THRU[q].shot);
+        }
+        c.ringing = 1; SHOT("catch_fx_ringing");
+        c.ringing = 0; c.playing = 1; c.print = PRINT_TAKE; c.print_s = 2.6f; c.print_pos = 0.3f; SHOT("catch_fx_saving");
+        c.playing = 0; c.print = PRINT_TAIL; c.print_pos = 1; c.print_tail = 4.2f; SHOT("catch_fx_saving_echoes");
+        c.print = PRINT_IDLE; c.saved_fx = 1; c.toast = "SAVED: catch_1215_01_fx13.wav"; c.toast_a = 1; SHOT("catch_fx_saved_name");
+        c.toast_a = 0; SHOT("catch_fx_saved");
+        c.saved_fx = 0; c.through_name = "YOUR RACK"; snprintf(c.through_short, sizeof(c.through_short), "YOUR RACK"); c.nfx = 0; SHOT("catch_fx_empty");
+        static const char *SIX[NSLOTS] = { "sub_octave", "underwater", "compressor", "ping_pong", "multi_tap", "split_trem" };
+        for (int i = 0; i < NSLOTS; i++) { const FxDef *d = fx_find(SIX[i]); if (d) { c.fx_lv[c.nfx] = 0.2f; c.fx[c.nfx++] = d; } }
+        c.through_name = "100 NINETEEN LETTERS WW"; SHOT("catch_fx_6");
+        c.nfx = 1; c.toast = "DRY NOT SAVED! X AGAIN TO LOSE IT"; c.toast_a = 1; SHOT("catch_fx_1_warning");
+        c.toast_a = 0; c.through = 0; c.nfx = 0;
+        c.state = CATCH_REC; c.rec_s = 23.4f; c.level = 0.25f; SHOT("catch_rec");
+        c.level = 1.f; SHOT("catch_loud");
+        c.state = CATCH_READY; c.level = 0.02f; c.npeaks = 0; SHOT("catch_ready");
+        c.state = CATCH_NOMIC; c.mic = 0; c.level = 0; SHOT("catch_nomic");
     }
     free(fb);
     return 0;

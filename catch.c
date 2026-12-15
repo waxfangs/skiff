@@ -53,8 +53,10 @@ static void wait_saver(void);
 static volatile int print_state;
 static volatile int print_n;           /* frames kept */
 static int print_wait, print_take_n, print_loud;   /* frames waited / kept when the take ended / up to the last sound */
-static char print_tag[16], printed_tag[16];
-static int printed_id = -1;            /* the take that printed_tag on the card was made from */
+static char print_tag[16];
+#define MAX_PRINTED 128                /* every patch, and your rack */
+static char printed[MAX_PRINTED][16];  /* the effects printed_id has been saved through */
+static int nprinted, printed_id = -1;
 
 /* trimming: the part of the take between the markers, in frames */
 static volatile int trim_a, trim_b;
@@ -236,8 +238,6 @@ float catch_level(void) { return level; }
 float catch_rec_seconds(void) { return (float)raw_n / (float)rate; }
 float catch_take_seconds(void) { return (float)take_n / (float)rate; }
 float catch_play_pos(void) { return take_n > 0 ? (float)(play_at / take_n) : 0.f; }
-const char *catch_mic_error(void) { return err; }
-const char *catch_mic_note(void) { return note; }
 const float *catch_peaks(int *n) { *n = __atomic_load_n(&npeaks, __ATOMIC_ACQUIRE); return peaks; }
 int catch_just_filled(void) { int f = filled_note; filled_note = 0; return f; }
 
@@ -430,6 +430,18 @@ static int taken(const char *name)
     return access(path, F_OK) == 0;
 }
 
+static int was_printed(const char *tag)
+{
+    for (int i = 0; i < nprinted; i++) if (!strcmp(printed[i], tag)) return 1;
+    return 0;
+}
+
+static void note_printed(int id)
+{
+    if (printed_id != id) { printed_id = id; nprinted = 0; }   /* another take, or other markers */
+    if (nprinted < MAX_PRINTED && !was_printed(print_tag)) snprintf(printed[nprinted++], sizeof(printed[0]), "%s", print_tag);
+}
+
 static int save_thread(void *ud)
 {
     (void)ud;
@@ -457,7 +469,7 @@ static int save_thread(void *ud)
         else if (write_wav(path, job_fx ? raw : take + a, n, job_fx ? 2 : 1, rate)) {
             snprintf(save_msg, sizeof(save_msg), "%s", name);
             snprintf(take_base, sizeof(take_base), "%s", base);
-            if (job_fx) { printed_id = id; snprintf(printed_tag, sizeof(printed_tag), "%s", print_tag); }
+            if (job_fx) note_printed(id);
             else saved_id = id;
             result = 1;
             nlog("catch: saved %s (%.1f s)", path, n / (double)rate);
@@ -526,7 +538,7 @@ int catch_print_start(const char *tag)
 int catch_print_state(void) { return __atomic_load_n(&print_state, __ATOMIC_ACQUIRE); }
 float catch_print_seconds(void) { return (float)print_n / (float)rate; }
 float catch_print_tail(void) { return print_state >= PRINT_TAIL ? (float)(print_n - print_take_n) / (float)rate : 0.f; }
-int catch_print_saved(const char *tag) { return take_n > 0 && printed_id == take_id && !strcmp(tag, printed_tag); }
+int catch_print_saved(const char *tag) { return take_n > 0 && !catch_saving() && printed_id == take_id && was_printed(tag); }
 
 float catch_print_pos(void)
 {
@@ -680,7 +692,7 @@ void catch_fill(float *l, float *r, int n)
                 g = fading_out ? (float)fade_left / FADE : 1.f - (float)fade_left / FADE;
                 if (--fade_left == 0 && fading_out) { playing = 0; fading_out = 0; l[i] = r[i] = 0; i++; break; }
             }
-            int tail = end - pos;              /* the END marker fades too */
+            int tail = end - pos;              /* the OUT marker fades too */
             if (tail < FADE) g *= (float)tail / FADE;
             l[i] = r[i] = take[pos++] * g;
         }
